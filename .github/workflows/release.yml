@@ -1,0 +1,90 @@
+name: macOS checks and packages
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release inputs
+        run: python3 -B scripts/release.py
+      - name: Run isolated tests including native signature validation
+        env:
+          FLOWGUARD_CHECK_SYSTEM: '1'
+        run: ./build.sh test
+      - name: Verify signed build and first-run Quit twice
+        run: ./build.sh test-quit
+
+  package:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Package signed Universal app and verified source
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: ./build.sh package
+      - name: Save only release assets
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FlowGuard-macOS
+          path: |
+            dist/FlowGuard-*-universal.zip
+            dist/FlowGuard-*-universal.dmg
+            dist/FlowGuard-*-source.zip
+            dist/BUILD.json
+            dist/SHA256SUMS
+            dist/RELEASE.md
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    needs: package
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/verify-tag.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FlowGuard-macOS
+          path: dist
+      - name: Verify downloaded assets
+        working-directory: dist
+        run: sha256sum --strict -c SHA256SUMS
+      - name: Verify remote commit and create a prerelease draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bash scripts/verify-tag.sh
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --prerelease \
+            --title "FlowGuard $GITHUB_REF_NAME" --notes-file dist/RELEASE.md \
+            dist/FlowGuard-*.zip dist/FlowGuard-*.dmg dist/BUILD.json dist/RELEASE.md dist/SHA256SUMS
