@@ -28,8 +28,24 @@ jobs:
         env:
           FLOWGUARD_CHECK_SYSTEM: '1'
         run: ./build.sh test
-      - name: Verify signed build and first-run Quit twice
+      # SwiftUI can abort in Metal on the Intel VM before it handles Quit.
+      # https://github.com/actions/runner-images/issues/15251
+      - name: Build and verify the native Intel signature
+        if: matrix.runner == 'macos-15-intel'
+        run: ./build.sh build
+      - name: Verify the signed app and first-run Quit twice on Apple silicon
+        if: matrix.runner == 'macos-15'
         run: ./build.sh test-quit
+      - name: Exercise the Intel app twice on Apple silicon when Rosetta is installed
+        if: matrix.runner == 'macos-15'
+        run: |
+          if [[ ! -f /Library/Apple/usr/share/rosetta/rosetta ]]; then
+            echo "::notice::Rosetta unavailable. Intel GUI coverage requires a separate Mac."
+            exit 0
+          fi
+          test "$(/usr/bin/arch -x86_64 /usr/bin/uname -m)" = x86_64
+          BUILD_DIR="$RUNNER_TEMP/flowguard-x86_64" /usr/bin/arch -x86_64 /bin/bash ./build.sh test-quit
+          lipo "$RUNNER_TEMP"/flowguard-x86_64/stage.*/"FlowGuard 2.4.app/Contents/MacOS/FlowGuardPreview" -verify_arch x86_64
 
   package:
     needs: test
