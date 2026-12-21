@@ -47,7 +47,14 @@ Tests/SetupTests.swift
 UITests/Render.swift
 build.sh
 docs/ACCEPTANCE.md
+docs/GUIDE.md
+docs/download.png
+docs/icon.png
+docs/live-dark.png
+docs/live.png
 docs/monitor.png
+docs/protect.png
+docs/weekly.png
 docs/welcome.png
 scripts/TestQuit.swift
 scripts/release.py
