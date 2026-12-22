@@ -37,7 +37,8 @@ extension Ledger {
               Set(rules.keys) == keys.union(Policy.identifiers).union(["*"]),
               TerminalScope.includesCommands(rules) == includeTerminalCommands,
               keys.allSatisfy({ key in
-                  guard let path = rules[key]?.first?.path else { return false }
+                  guard let rule = rules[key]?.first else { return false }
+                  let path = rule.csInfo == nil ? LuLuPath.executable(rule.path) : rule.path
                   return allowed[path] != nil && pinnedIdentities?[path] == key
               }) else { throw FlowError.issue("规则与选中的应用不一致，未提交。") }
     }
@@ -104,6 +105,7 @@ struct SyncReview:Identifiable {
         return nil
     }
     func discardReview() {
+        deferredTransition = nil
         guard let review = pendingReview else { return }
         cancelQueue()
         var restored = ledger
@@ -127,29 +129,34 @@ struct SyncReview:Identifiable {
         pendingReview = nil
         queueSync(immediate:true,approved:review)
     }
-    func chooseMode(_ mode:UsageMode) {
+    func chooseMode(_ mode:UsageMode, smart:Bool? = nil) {
         guard validState, !blocksQuit, pathConsent == nil, pendingReview == nil, !showReview else { return }
+        if mode == .monitor && needsDecision(.monitor) { return }
         let old = ledger
-        if old.mode != mode || mode == .monitor { ledger.autoSync = false }
+        // automatic already requires managing. Retain each profile's preference while paused.
+        if old.mode == nil { ledger.autoSync = false }
         if dirty { ledger.requiresApproval = true }
         verifiedSelection = nil; identityIssue = nil
         ledger.mode = mode
+        if let smart, mode == .manage { ledger.smartProtection = smart }
         guard save() else { ledger = old; wizard = old.mode == nil; return }
         wizard = false
         cancelQueue()
+        diagnosticPane = 0; resumeChoice = nil; freeDraftStrict = false
         waitingForPermission = false
         syncError = ""; notice = ""; filter = 0; query = ""
         authorized = false
         firewall = Firewall(); lastVerified = nil; nextInspection = .distantPast
         expanded.removeAll(); ignoredTraffic.removeAll()
-        if !managing { catalogWatch.stop() }
+        if !managing { freeTask?.cancel(); freeNeedsFocus = false; catalogWatch.stop(); stopAssistant() }
         tab = managing ? .library : .live
         if !managing && old.mode == .manage { notice = "已停止同步。LuLu 仍独立运行，如需恢复联网请在 LuLu 切回原配置。" }
         if !started { start() }
-        else if managing { cleanAbandonedImports(); refreshCatalog(); refreshFirewallIfDue() }
+        else if managing { cleanAbandonedImports(); refreshCatalog(); refreshFirewallIfDue(); scanServices() }
     }
     func needsAttention(_ p:Program) -> Bool {
-        if managing { return hasUnexpectedTraffic(p) }
+        if freeActive { return freeSafe && deniedNow(p) && (speed[p.id]?.total ?? 0) > 0 }
+        if strictActive { return hasUnexpectedTraffic(p) }
         return (speed[p.id]?.total ?? 0) >= 1_000_000
     }
 }

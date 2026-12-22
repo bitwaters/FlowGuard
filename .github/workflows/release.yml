@@ -45,7 +45,7 @@ jobs:
           fi
           test "$(/usr/bin/arch -x86_64 /usr/bin/uname -m)" = x86_64
           BUILD_DIR="$RUNNER_TEMP/flowguard-x86_64" /usr/bin/arch -x86_64 /bin/bash ./build.sh test-quit
-          lipo "$RUNNER_TEMP"/flowguard-x86_64/stage.*/"FlowGuard 2.4.app/Contents/MacOS/FlowGuardPreview" -verify_arch x86_64
+          lipo "$RUNNER_TEMP"/flowguard-x86_64/stage.*/"FlowGuard 2.8.0.app/Contents/MacOS/FlowGuardPreview" -verify_arch x86_64
 
   package:
     needs: test

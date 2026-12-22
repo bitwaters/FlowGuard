@@ -33,6 +33,7 @@ import Darwin
                 try next.save(url)
             } else {
                 next = try Ledger.readValidated(url)
+                freeReviewRequired = next.freeBook?.draft != nil
             }
             ledger = next; validState = true; error = nil; wizard = next.mode == nil
             if dirty { ledger.requiresApproval = true }
@@ -43,7 +44,7 @@ import Darwin
         } catch { self.error = "无法恢复设置。\n" + error.localizedDescription }
     }
     func cleanAbandonedImports() {
-        guard managing && automatic else { return }
+        guard validState, startServices else { return }
         let root = base
         Task {
             let warning = await Task.detached(priority:.utility) {

@@ -6,6 +6,7 @@ import SwiftUI
     let m = Model()
     var window:NSWindow!
     var status:NSStatusItem!
+    let reminder = AssistantPanel()
     let popover = NSPopover()
     static func main() {
         let app = NSApplication.shared
@@ -18,7 +19,7 @@ import SwiftUI
         Theme.apply(UserDefaults.standard.string(forKey:"FlowGuardTheme") ?? "auto")
         let menu = NSMenu()
         let appMenu = NSMenu()
-        let appItem = menu.addItem(withTitle:"FlowGuard 2.4",action:nil,keyEquivalent:"")
+        let appItem = menu.addItem(withTitle:"FlowGuard 2.8.0",action:nil,keyEquivalent:"")
         menu.setSubmenu(appMenu,for:appItem)
         appMenu.addItem(withTitle:"显示主窗口",action:#selector(show),keyEquivalent:"1").target = self
         appMenu.addItem(withTitle:"设置…",action:#selector(preferences),keyEquivalent:",").target = self
@@ -45,7 +46,7 @@ import SwiftUI
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:1140,height:710),
              styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
         window.delegate = self
-        window.title = "FlowGuard 2.4"
+        window.title = "FlowGuard 2.8.0"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -54,13 +55,14 @@ import SwiftUI
         window.isReleasedWhenClosed = false
         window.center()
         window.setFrameAutosaveName("FlowGuardMain")
+        m.backgroundReady = { QuietFocus.ready }
         m.editorInFront = { [weak self] in
             guard let window = self?.window, window.isVisible, !window.isMiniaturized,
                   NSApp.isActive, !NSApp.isHidden else { return false }
             return NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
         }
         status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
-        status.button?.image = NSImage(systemSymbolName:"shield.lefthalf.filled",accessibilityDescription:"FlowGuard 2.4")
+        status.button?.image = NSImage(systemSymbolName:"shield.lefthalf.filled",accessibilityDescription:"FlowGuard 2.8.0")
         status.button?.imagePosition = .imageLeading
         status.button?.font = .monospacedDigitSystemFont(ofSize:11,weight:.medium)
         popover.behavior = .transient
@@ -74,7 +76,16 @@ import SwiftUI
         status.button?.action = #selector(togglePopover)
         m.statusUpdate = { [weak self] text in
             let visible = UserDefaults.standard.object(forKey:"FlowGuardShowSpeed") as? Bool ?? true
-            self?.status.button?.title = visible ? " " + text : ""
+            self?.status.button?.title = (self?.m.featuredService != nil ? " ! " : "") + (visible ? " " + text : "")
+        }
+        m.assistantPopup = { [weak self] item in
+            guard let self else { return }
+            self.reminder.close()
+            guard let item, self.window.attachedSheet == nil else { return }
+            self.reminder.show(item,context:self.m.originSummary(item)) { [weak self] in
+                guard let self, self.m.featuredService == item, !self.m.wizard, self.window.attachedSheet == nil else { return }
+                self.m.viewBlock(item); self.show()
+            }
         }
         m.start()
         menuNeedsUpdate(profiles)
@@ -166,6 +177,6 @@ import SwiftUI
         return .terminateNow
     }
     func applicationWillTerminate(_ notification:Notification) {
-        m.clearManualLink(); m.timer?.invalidate(); m.watch.cancel(); m.catalogWatch.stop(); m.save()
+        m.stopAssistant(); m.streamTimer?.invalidate(); m.clearManualLink(); m.timer?.invalidate(); m.watch.cancel(); m.catalogWatch.stop(); m.save()
     }
 }

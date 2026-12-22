@@ -62,7 +62,7 @@ final class VerifiedExecutables: @unchecked Sendable {
                 let path = paths[index]
                 do {
                     let info = try self.read(path,lead:renewing ? 22 : 0)
-                    if (info?.key ?? path) == selection.pins[path] { continue }
+                    if (info?.key ?? LuLuPath.fallback(path)) == selection.pins[path] { continue }
                 } catch { /* Report a failed signature check as an identity change. */ }
                 mutex.lock(); failures.insert(path); mutex.unlock()
             }

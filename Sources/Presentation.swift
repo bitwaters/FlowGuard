@@ -2,11 +2,19 @@ import Foundation
 
 extension Program {
     var displayName: String {
+        if path == KnownService.gitPath { return "Git 仓库传输" }
+        if ExternalTools.candidate(path), let tool = ExternalTools.tools[name] { return tool.1 }
+        if path == "/usr/bin/ssh" { return "SSH 客户端" }
+        if path == "/usr/bin/curl" { return "curl 命令行下载" }
         if bundle != nil { return ownerName }
         guard isSystemTool, let label = Self.services[name] else { return name }
         return label.components(separatedBy:" · ").first ?? name
     }
     var detail: String {
+        if path == KnownService.gitPath { return "GitHub 等仓库的 HTTPS 推送与拉取" }
+        if ExternalTools.candidate(path) { return ExternalTools.source(path) + " · " + name }
+        if path == "/usr/bin/ssh" { return "远程登录及 Git SSH 传输" }
+        if path == "/usr/bin/curl" { return "脚本和其他程序均可调用" }
         if isSystemTool, let entry = Self.services[name] {
             let parts = entry.components(separatedBy:" · ")
             return parts.count > 1 ? parts[1] : "macOS 系统服务"
@@ -71,7 +79,7 @@ enum AccessSource {
         Task {
             let result = await Task.detached(priority:.utility) {
                 var map = [String:String]()
-                for path in paths { map[path] = (try? Identity.read(path))?.key ?? path }
+                for path in paths { map[path] = (try? Identity.read(path))?.key ?? LuLuPath.fallback(path) }
                 return map
             }.value
             resolving.subtract(paths)
@@ -127,7 +135,7 @@ enum AccessSource {
 
 struct ProgramSort:Equatable {
     enum Column:String {
-        case name = "应用与服务", download = "下载", upload = "上传", today = "今日用量"
+        case name = "应用与服务", cpu = "CPU", download = "下载", upload = "上传", today = "今日用量"
     }
     var column:Column
     var ascending:Bool
@@ -135,9 +143,10 @@ struct ProgramSort:Equatable {
     mutating func select(_ key:Column) {
         if column == key { ascending.toggle() } else { self = ProgramSort(column:key) }
     }
-    func value(_ family:Family,rates:[String:Traffic],today:[String:Traffic]) -> Int64 {
+    func value(_ family:Family,rates:[String:Traffic],today:[String:Traffic],cpu:[String:Double] = [:]) -> Int64 {
         switch column {
         case .name: return 0
+        case .cpu: return Int64(family.members.reduce(0.0) { $0 + (cpu[$1.id] ?? 0) }*10)
         case .download: return family.total(rates).down
         case .upload: return family.total(rates).up
         case .today: return family.total(today).total

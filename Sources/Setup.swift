@@ -44,8 +44,8 @@ enum SetupSafety {
         if state.passiveAllow { try beforeDeny(state,plan) }
         else { try SyncGuard.preflight(state,ledger) }
         for path in ledger.protectedPaths ?? [] {
-            guard let key = ledger.pinnedIdentities?[path], current[key]?.first?.action == 1,
-                  current[key]?.first?.path == path else {
+            guard let key = ledger.pinnedIdentities?[path], let item = current[key]?.first, item.action == 1,
+                  LuLuPath.matches(item,executable:path) else {
                 throw FlowError.issue("旧配置缺少已锁定的程序，已阻止切换。")
             }
         }
@@ -53,6 +53,7 @@ enum SetupSafety {
 }
 
 struct SetupClient {
+    var sourceSnapshot:(String)throws->SavedProfile? = { try SavedProfile.read($0) }
     typealias Rules = Policy.SetOfRules
     var current:() throws -> String = ProfileCheck.current
     var exists:(String) throws -> Bool = ProfileCheck.exists
@@ -103,6 +104,7 @@ struct SetupClient {
             throw FlowError.issue("原专用配置已移除，无法确认历史状态。")
         }
         try checkpoint(reuse ? "核对专用配置" : "创建专用配置",false,false)
+        let original = try sourceSnapshot(origin)
         var switched = false
         do {
             if !reuse {
@@ -161,9 +163,12 @@ struct SetupClient {
             }
             throw FlowError.issue("未能确认被动拒绝与完整规则。")
         } catch {
-            if switched && (try? current()) == name {
+            if switched || error is SwitchSubmitted, (try? current()) == name {
                 let cause = error.localizedDescription
-                do { try restoreChecked(origin) }
+                do {
+                    if let original, try sourceSnapshot(origin) != original { throw FreePolicy.changed }
+                    try restoreChecked(origin)
+                }
                 catch { throw FlowError.issue(cause + " 请在 LuLu「配置文件」切回「" + origin + "」。") }
                 throw FlowError.issue(cause + " 已切回「" + origin + "」。")
             }
@@ -211,11 +216,16 @@ struct SetupClient {
         setupPhase = back ? "正在恢复原配置" : "核实已选应用"
         defer {
             syncing = false; preparing = false; setupPhase = ""; activeOperation = nil
+            finishJournal()
             authorized = client.trusted()
             nextInspection = .distantPast
         }
         let service = client
         do {
+            let destination=back ? origin : ManagedProfile.name
+            if source != destination {
+                ledger.switchJournal=PendingSwitch(source:source,target:destination,creating:!back && ledger.managedByThisInstallation != true)
+            }
             ledger.autoSync = false
             try ledger.save(url)
             if back {
@@ -253,6 +263,7 @@ struct SetupClient {
                     }
                 }
             }.value
+            freeDraftStrict = false; ledger.preferFree = false
             reconcile(result)
             guard ledger.lastRules.map({Policy.compare($0,plan)}) == true, ledger.selection == draft.selection,
                   firewall.matches else { throw FlowError.issue("回读记录未能保存，请重新检查。") }

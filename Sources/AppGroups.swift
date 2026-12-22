@@ -75,7 +75,24 @@ extension Program {
         "familycircled":"家庭共享服务 · 按需开启",
         "appstoreagent":"App Store 后台服务 · 按需开启",
         "photolibraryd":"照片图库服务 · 注意后台同步",
-        "cloudphotod":"iCloud 照片同步 · 可能产生大量流量"
+        "cloudphotod":"iCloud 照片同步 · 可能产生大量流量",
+        "analyticsd":"系统分析 · 发送诊断与使用信息，热点下建议关闭",
+        "SubmitDiagInfo":"诊断报告提交 · 提交崩溃报告等信息，按需开启",
+        "backupd":"时间机器 · 网络备份可能传输大量数据",
+        "findmydeviced":"查找设备 · 同步设备位置和查找状态",
+        "itunescloudd":"音乐资料库同步 · 可能下载媒体内容",
+        "commerce":"商店购买服务 · 验证已购项目和商店交易",
+        "maild":"邮件后台服务 · 收取邮件和附件时可能使用",
+        "swcd":"关联域名 · 打开应用链接和共享登录信息时可能使用",
+        "remindd":"提醒事项 · 在设备间同步列表和提醒",
+        "akd":"Apple 账户认证 · 登录和安全验证时可能使用",
+        "familycontrolsagent":"屏幕使用时间 · 同步家人共享限制",
+        "chronod":"小组件刷新 · 后台更新小组件内容",
+        "bookassetd":"图书下载 · 可能同步电子书和有声读物",
+        "siriknowledged":"智能建议 · 搜索与建议功能可能使用",
+        "studentd":"课堂管理 · 学校设备使用时按需核对",
+        "parsecd":"搜索建议 · 在线建议可能使用",
+        "clouddocs":"文稿同步 · 同步云端文件时可能使用"
     ]
 }
 
@@ -267,7 +284,7 @@ extension Ledger {
             guard p.identifiable, !Policy.isDefault(p) else { return }
             allowed[p.id] = p
             if pinnedIdentities == nil { pinnedIdentities = [:] }
-            pinnedIdentities?[p.id] = unit.key ?? p.path
+            pinnedIdentities?[p.id] = unit.key ?? LuLuPath.fallback(p.path)
         }
     }
     mutating func clearOwner(_ owner:String) {

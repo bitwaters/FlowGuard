@@ -26,7 +26,7 @@ case "$mode" in
       if [[ "$src" != "Sources/Main.swift" ]]; then files+=("$src"); fi
     done
     if [[ "$mode" == test ]]; then files+=(Tests/*.swift); else files+=(UITests/*.swift); fi
-    swiftc "${common[@]}" -target "$(uname -m)-apple-macosx15.0" "${files[@]}" -o "$build/$mode"
+    swiftc "${common[@]}" -whole-module-optimization -target "$(uname -m)-apple-macosx15.0" "${files[@]}" -o "$build/$mode"
     isolated="$(mktemp -d "$build/isolated.XXXXXXXX")"
     mkdir -p "$isolated/Library/Application Support" "$build/previews"
     HOME="$isolated" CFFIXED_USER_HOME="$isolated" "$build/$mode" "$isolated" "$build/previews"
@@ -37,7 +37,7 @@ esac
 
 # A fresh staging directory prevents files from an earlier build entering a release.
 stage="$(mktemp -d "$build/stage.XXXXXXXX")"
-app="$stage/FlowGuard 2.4.app"
+app="$stage/FlowGuard 2.8.0.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 executable="$app/Contents/MacOS/FlowGuardPreview"
 archs=("$(uname -m)")
@@ -78,13 +78,13 @@ base="FlowGuard-$release-universal"
 source="FlowGuard-$release-source.zip"
 ditto -c -k --norsrc --keepParent "$app" "$stage/$base.zip"
 mkdir "$stage/image"
-ditto --norsrc "$app" "$stage/image/FlowGuard 2.4.app"
+ditto --norsrc "$app" "$stage/image/FlowGuard 2.8.0.app"
 ln -s /Applications "$stage/image/Applications"
 hdiutil create -quiet -fs HFS+ -format UDZO -volname "FlowGuard $release" \
     -srcfolder "$stage/image" "$stage/$base.dmg"
 hdiutil verify -quiet "$stage/$base.dmg"
 ditto -x -k "$stage/$base.zip" "$stage/extracted"
-codesign --verify --strict --deep --all-architectures "$stage/extracted/FlowGuard 2.4.app"
+codesign --verify --strict --deep --all-architectures "$stage/extracted/FlowGuard 2.8.0.app"
 python3 -B scripts/release.py "$stage"
 (
     cd "$stage"

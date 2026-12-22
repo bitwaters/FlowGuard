@@ -61,7 +61,7 @@ extension Regression {
         let fake = try Fixture()
         fake.saved = plan
         let model = Model(base:root.appendingPathComponent("rc2"))
-        model.startServices = false; model.client = fake.service
+        model.startServices = false; model.ledger.managedByThisInstallation = true; model.client = fake.service
         model.ledger.mode = .manage; model.ledger.autoSync = true; model.wizard = false
         selection.apply(to:&model.ledger)
         model.ledger.lastRules = plan; model.ledger.lastSelected = model.selected

@@ -71,6 +71,36 @@ struct Identity: Codable, Equatable {
     }
 }
 
+// LuLu 4.6 uses the resolved SecCodeCopyPath when there is no publisher
+// identity. For a bundled main executable this is usually the bundle itself.
+// Never replace a helper with its outer app just because it lives inside it.
+enum LuLuPath {
+    static func fallback(_ path:String) -> String {
+        guard path.contains("/Contents/") else { return path }
+        var code:SecStaticCode?
+        var location:CFURL?
+        guard SecStaticCodeCreateWithPath(URL(fileURLWithPath:path) as CFURL,[],&code) == errSecSuccess,
+              let code, SecCodeCopyPath(code,[],&location) == errSecSuccess,
+              let location else { return path }
+        let candidate = (location as URL).resolvingSymlinksInPath().path
+        guard candidate != path, path.hasPrefix(candidate + "/Contents/"),
+              executable(candidate) == path else { return path }
+        return candidate
+    }
+    static func executable(_ path:String) -> String {
+        let url = URL(fileURLWithPath:path)
+        guard ["app","xpc","appex"].contains(url.pathExtension.lowercased()),
+              let file = Bundle(url:url)?.executableURL?.resolvingSymlinksInPath().path,
+              file.hasPrefix(path + "/Contents/") else { return path }
+        return file
+    }
+    static func matches(_ rule:LuRule, executable path:String) -> Bool {
+        if rule.path == path { return true }
+        return rule.csInfo == nil && rule.key == rule.path &&
+            path.hasPrefix(rule.path + "/Contents/") && executable(rule.path) == path
+    }
+}
+
 // Matches the native JSON exchange format of LuLu 4.6.0. No writes to its own files.
 struct LuRule: Codable, Equatable {
     let key: String
@@ -138,7 +168,7 @@ enum Policy {
                 throw FlowError.issue("路径缺失或程序已移动，请关闭该项开关并重新添加。\n" + p.path)
             }
             let info = try VerifiedExecutables.shared.read(p.path)
-            let key = info?.key ?? p.path
+            let key = info?.key ?? LuLuPath.fallback(p.path)
             guard key != "*", !key.isEmpty, !key.contains("*"), !key.contains("\"") else {
                 throw FlowError.issue("不能使用通配符身份。")
             }
@@ -146,7 +176,7 @@ enum Policy {
                 throw FlowError.issue("程序签名已变化。请重新检查该应用及组件。\n" + p.name)
             }
             if rules[key] != nil { continue }
-            rules[key] = [LuRule(key:key,path:p.path,name:p.name,action:1,csInfo:info,creation:now)]
+            rules[key] = [LuRule(key:key,path:info == nil ? key : p.path,name:p.name,action:1,csInfo:info,creation:now)]
         }
         return rules
     }
@@ -327,7 +357,7 @@ struct Firewall {
             folder = root.appendingPathComponent("Profiles").appendingPathComponent(ManagedProfile.name)
             out.profile = ManagedProfile.name
         }
-        guard out.profile == ManagedProfile.name else { return out }
+        guard out.profile == ManagedProfile.name || out.profile == FreePolicy.name else { return out }
         guard ["preferences.plist", "rules.plist"].allSatisfy({ file in
             let path = folder.appendingPathComponent(file)
             return path.resolvingSymlinksInPath().path == path.path

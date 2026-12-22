@@ -21,6 +21,7 @@ final class ProfileFixture {
     }
     func client() -> SetupClient {
         var c = SetupClient()
+        c.sourceSnapshot = { _ in nil }
         c.current = { self.fake.profile }
         c.exists = { $0 == "Default" || self.exists && $0 == ManagedProfile.name }
         c.inspect = read
@@ -80,6 +81,18 @@ extension Regression {
         model.toggleLock([Fixture.main.id])
         let draft = model.ledger
         let plan = try TerminalScope.apply(true,to:Fixture.plan(Array(draft.allowed.values),draft.pinnedIdentities ?? [:]))
+        let late = try ProfileFixture()
+        var delayed = late.client()
+        delayed.create = { _ in late.fake.profile=name;throw SwitchSubmitted(FreePolicy.changed) }
+        rejects("menu error after create") {
+            _ = try delayed.start(source:"Default",origin:"Default",ledger:draft,plan:plan,base:folder){ _,_,_ in }
+        }
+        check(late.fake.profile=="Default" && late.events == ["return"],"restore after post-switch failure")
+        delayed.create = { _ in late.fake.profile=name;throw FreePolicy.changed }
+        rejects("unrelated external switch") {
+            _ = try delayed.start(source:"Default",origin:"Default",ledger:draft,plan:plan,base:folder){ _,_,_ in }
+        }
+        check(late.fake.profile==name && late.events == ["return"],"no rollback for unissued action")
         let empty = try Fixture.plan([],[:])
         var stock = f.read(nil,true)
         rejects("empty policy cannot enable protection") { try SetupSafety.bootstrap(stock,plan:empty) }

@@ -14,8 +14,8 @@ enum SyncMode:String, Codable, CaseIterable {
     }
     var detail:String {
         switch self {
-        case .smart: return "停下操作 0.8 秒后合并提交。离开窗口时暂停，回来后继续。"
-        case .instant: return "每次修改后尽快提交。离开窗口时暂停，回来后继续。"
+        case .smart: return "合并 0.8 秒内的操作。切到其他应用后，等空闲再自动同步。"
+        case .instant: return "尽快提交。正在使用其他应用时，等空闲再自动同步。"
         case .manual: return "开关只保存草稿。点击「应用更改」后统一提交，原规则在此之前继续生效。"
         }
     }
@@ -24,7 +24,7 @@ enum SyncMode:String, Codable, CaseIterable {
 // Raised only when no file has been submitted. Never retry an ambiguous
 // Open action, a failed verification or a delayed readback automatically.
 enum EditorInterruption:LocalizedError {
-    case left
+    case left, input, menu, panel
     var errorDescription:String? { "已离开 FlowGuard，未提交更改。原规则仍然生效。" }
 }
 
@@ -129,21 +129,22 @@ enum SyncGuard {
     }
     func resumeWhenReady() {
         guard pausedForFocus, autoApply, !offline, canEdit, !syncing, !waiting,
-              editorInFront(), !handlingStop else { return }
-        queueSync(approved:queuedApproval)
+              (editorInFront() || mayResumeInBackground), !handlingStop else { return }
+        queueSync(immediate:true,approved:queuedApproval)
     }
     var aligned:Bool {
         guard validState, !inspectionExpired, !offline, firewall.protected, firewall.profile == ManagedProfile.name else { return false }
-        guard identityIssue == nil, selected.isEmpty || verifiedSelection == ledger.selection else { return false }
+        guard identityIssue == nil, selected.isEmpty || verificationMatches else { return false }
         return (firewall.stockOnly && selected.isEmpty) || (firewall.matches && !dirty)
     }
     var syncText:String {
         if !validState { return "只读模式" }
         if !managing { return "轻量监控" }
+        if freeView { return freeStatus }
         if !setupPhase.isEmpty { return setupPhase }
         if syncing { return "正在更新联网权限" }
         if offline { return firewall.profile.isEmpty ? "本地草稿" : readOnlyProfile ? "仅查看 · 同步已暂停" : "保护未开启 · " + firewall.profile }
-        if pausedForFocus { return "已暂停 · " + pendingLabel }
+        if pausedForFocus { return quietPolicy.waitingText }
         if waiting { return syncMode == .smart && dirty ? pendingLabel : "即将同步" }
         if inspectionExpired { return "核对已过期" }
         if firewall.canStageFirstImport && !automatic { return "准备首次导入" }
@@ -162,7 +163,7 @@ enum SyncGuard {
         if syncing { return "请暂时不要操作 LuLu 窗口或切换配置。" }
         if !syncError.isEmpty { return syncError }
         if offline { return firewall.setupIssue ?? "仅保存本机选择。" }
-        if pausedForFocus { return "原规则仍生效。返回 FlowGuard 后继续同步。" }
+        if pausedForFocus { return "原规则仍生效。忙碌时暂缓，返回窗口可继续。LuLu 可能短暂显示。" }
         if waiting { return syncMode == .smart ? "连续修改会合并提交。同步完成前，原规则仍生效。" : "正在准备规则。原规则暂时保持不变。" }
         if inspectionExpired { return "上次核对已过期，请重新检查防火墙。" }
         if let issue = firewall.validationIssue { return issue }
@@ -197,6 +198,7 @@ enum SyncGuard {
         }
     }
     func checkPermission() {
+        if freeView || freeSetup != nil { let granted = client.trusted(); if granted != authorized { authorized = granted }; return }
         if setupDialog { setupAccess = client.trusted(); return }
         guard automatic, !offline, !wizard, !syncing else { return }
         let granted = client.trusted()
@@ -217,7 +219,9 @@ enum SyncGuard {
         save()
     }
     func selectionChanged() {
+        quietPolicy = QuietPolicy()
         if automatic { notice = "" }
+        pendingFiles = pendingFiles.filter { ledger.pinnedIdentities?[$0.key] == $0.key }
         cancelQueue(); pendingReview = nil
         timedOutRules = nil; identityIssue = nil
         if !automatic || offline || inspectionExpired || !client.trusted() {
@@ -241,7 +245,7 @@ enum SyncGuard {
             waitingForPermission = true; return
         }
         waitingForPermission = false
-        guard editorInFront() else { pauseBatch(approved); return }
+        guard editorInFront() || (autoApply && mayResumeInBackground) else { pauseBatch(approved); return }
         if !dirty && aligned { return }
         waiting = true
         queuedApproval = approved
@@ -262,13 +266,14 @@ enum SyncGuard {
         waiting = false; scheduled = nil; queuedApproval = nil
         guard automatic, canEdit || (handlingStop && revocation != nil && !syncing && !preparing) else { return }
         guard !offline else { return }
-        guard editorInFront() else {
+        guard editorInFront() || (revocation == nil && autoApply && mayResumeInBackground) else {
             if revocation == nil { pauseBatch(approved) } else { syncError = EditorInterruption.left.localizedDescription }
             return
         }
         syncing = true; preparing = true; syncError = ""; notice = ""
         defer {
             syncing = false; preparing = false
+            finishTransition()
             if startServices { nextInspection = .distantPast }
         }
         let service = client
@@ -287,6 +292,7 @@ enum SyncGuard {
             }
             let before = await Task.detached(priority:.userInitiated) { service.inspect(last) }.value
             reconcile(before)
+            guard ledger.switchJournal == nil, strictActive else { throw FlowError.issue("请核对严格白名单的归属和上次切换结果。") }
             try SyncGuard.preflight(before,ledger)
             try ledger.ensurePinned()
             let snapshot = ledger, paths = selected
@@ -311,7 +317,8 @@ enum SyncGuard {
                 reconcile(before)
                 return
             }
-            guard editorInFront() else { throw EditorInterruption.left }
+            let background = !editorInFront()
+            if background && !(revocation == nil && autoApply && mayResumeInBackground) { throw EditorInterruption.left }
             let previous = before.installed ?? [:]
             let review = SyncReview(installed:previous, proposed:plan)
             if let expected = revocation {
@@ -332,20 +339,28 @@ enum SyncGuard {
             // Persist both revisions before invoking the panel, including for crash recovery.
             try ledger.save(url)
             attempted = plan
+            let reviewed = Array(pendingFiles.values)
             let folder = base
             measurement.ready = SyncTiming.now
             let result = try await Task.detached(priority:.userInitiated) {
                 try Staging.withFile(bytes,under:folder) { file in
-                    try service.apply(file,bytes,before,plan)
+                    guard reviewed.allSatisfy({$0.verify()}) else {
+                        throw FlowError.issue("确认后的工具文件已变化。未导入，请撤销草稿并重新检测。")
+                    }
+                    return try QuietFocus.$permitted.withValue(background) {
+                        try service.apply(file,bytes,before,plan)
+                    }
                 }
             }.value
             try SyncGuard.verify(result,plan)
+            quietPolicy = QuietPolicy()
             measurement.confirmed = SyncTiming.now
             measurement.stages = result.importTiming
             timing = measurement
             reconcile(result)
+            for item in reviewed where pendingFiles[item.id] == item { pendingFiles.removeValue(forKey:item.id) }
             lastVerified = aligned ? Date() : nil
-        } catch is EditorInterruption {
+        } catch let interruption as EditorInterruption {
             // The panel never submitted this revision. Restore only the journal,
             // not the latest selection. A later attempt must pass all guards again.
             if attempted != nil {
@@ -353,6 +368,7 @@ enum SyncGuard {
                 guard save() else { syncError = "未能保存待同步状态，请重新核对。"; return }
             }
             if revocation == nil && autoApply {
+                if !editorInFront() { quietPolicy.interrupted(at:SyncTiming.now,reason:interruption) }
                 pauseBatch(approved)
             } else {
                 syncError = EditorInterruption.left.localizedDescription

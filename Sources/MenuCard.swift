@@ -11,34 +11,32 @@ struct MenuCard:View {
                 Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:32,height:32)
                 VStack(alignment:.leading,spacing:3) {
                     Text("FlowGuard").font(.headline)
-                    Text(m.syncText + (m.firewall.profile.isEmpty ? "" : " · " + m.profileTitle(m.firewall.profile))).hint().lineLimit(2)
+                    Text(m.activeLabel + " · " + m.briefStatus).hint().lineLimit(2)
                 }
                 Spacer()
                 Button { navigate(.live) } label:{ Image(systemName:"macwindow") }.buttonStyle(.plain).help("显示主窗口").accessibilityLabel("显示主窗口")
             }.padding(.horizontal,5)
             Divider()
-            if m.managing && !m.wizard {
-                Text("切换配置").hint().padding(.leading,6)
-                ScrollView {
-                    VStack(spacing:1) {
-                        ForEach(m.sortedProfiles) { p in
-                            let selected = p.name == m.firewall.profile
-                            MenuRow(icon:selected ? "checkmark" : nil,title:m.profileTitle(p.name),value:"\(p.count) 条") {
-                                select(p)
-                            }.disabled(selected || m.syncing).help(p.name)
-                        }
-                    }
-                }.frame(height:CGFloat(min(6,m.profiles.items.count))*33)
-                if let message = m.error { Text(message).hint(amber).fixedSize(horizontal:false,vertical:true) }
-                MenuRow(icon:"square.3.layers.3d",title:"管理配置…") { m.preferencesPage = .profiles; navigate(.setup) }
-                Divider()
+            HStack {
+                Label(Traffic.show(m.rate.down)+"/s",systemImage:"arrow.down").foregroundStyle(teal)
+                Spacer()
+                Label(Traffic.show(m.rate.up)+"/s",systemImage:"arrow.up").foregroundStyle(blue)
+            }.monospacedDigit().padding(.horizontal,6)
+            MenuRow(icon:"waveform.path.ecg",title:"联网监控",value:Traffic.show(m.daily.values.reduce(Traffic(),+).total)) { navigate(.live) }
+            if m.freeView || m.strictActive {
+                MenuRow(icon:"list.bullet.rectangle",title:m.freeView ? "禁止名单":"允许名单",value:"\(m.freeView ? m.freeCount : m.strictCount) 项") {
+                    navigate(.library);m.filter=m.freeView ? 5:1
+                }
             }
-            MenuRow(icon:"waveform.path.ecg",title:"联网监控",value:Traffic.show(m.rate.down) + "/s") { navigate(.live) }
-            if m.managing {
-                MenuRow(icon:"checkmark.shield",title:"联网保护") { m.preferencesPage = .protection; navigate(.setup) }
-            } else {
-                MenuRow(icon:"gearshape",title:"设置") { m.preferencesPage = .general; navigate(.setup) }
+            MenuRow(icon:"stethoscope",title:"异常诊断",value:m.attentionCount==0 ? "" : "\(m.attentionCount) 项") {
+                navigate(.blocks);m.diagnosticPane=m.strictActive && m.pendingBlocks>0 ? 1 : 0
             }
+            Divider()
+            Text("切换模式").hint().padding(.leading,6)
+            ModeItems(m:m){navigate(.live)}
+            Divider()
+            MenuRow(icon:"square.3.layers.3d",title:"配置管理…"){m.preferencesPage = .profiles; navigate(.setup)}
+            MenuRow(icon:"gearshape",title:"设置"){m.preferencesPage = .general; navigate(.setup)}
             DisclosureGroup("今日 " + Traffic.show(m.daily.values.reduce(Traffic(),+).total),isExpanded:$expanded) {
                 VStack(spacing:6) {
                     HStack { Text("上传"); Spacer(); Text(Traffic.show(m.rate.up) + "/s") }

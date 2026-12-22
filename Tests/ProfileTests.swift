@@ -19,7 +19,20 @@ extension Regression {
         f.saved = rules
         m.reconcile(f.inspect(rules))
         check(m.rulesConfirmed && m.automatic,"verified editable profile")
-        func profile(_ name:String,_ rows:Policy.SetOfRules,_ options:[String:Int] = ["passiveMode":1,"passiveModeAction":1]) throws -> SavedProfile {
+        m.ledger.terminalTree = false
+        check(!m.rulesConfirmed && m.dirty && !m.verificationMatches,"editing command scope invalidates cached comparisons")
+        m.ledger.terminalTree = true
+        m.verifiedSelection = nil
+        check(!m.rulesConfirmed && !m.dirty,"expired signature snapshot invalidates confirmation")
+        m.verifiedSelection = selection
+        m.inspectedAt = Date().addingTimeInterval(-60)
+        check(!m.rulesConfirmed,"display cache never extends the firewall deadline")
+        m.inspectedAt = Date()
+        m.ledger.allowed[app.id] = nil
+        check(!m.selected.contains(app.id) && m.dirty && !m.rulesConfirmed,"in-place removal invalidates cached paths")
+        m.ledger.allowed[app.id] = app
+        check(m.selected.contains(app.id) && m.rulesConfirmed,"prior comparison can be restored")
+        func profile(_ name:String,_ rows:Policy.SetOfRules,_ options:[String:Int] = ["passiveMode":1,"passiveModeAction":1,"passiveModeRules":0,"allowDNS":1,"allowLocalHost":0]) throws -> SavedProfile {
             SavedProfile(name:name,rules:rows,preferences:try PropertyListSerialization.data(fromPropertyList:options,format:.xml,options:0))
         }
         let a = try profile(ManagedProfile.name,rules)

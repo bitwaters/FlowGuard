@@ -6,14 +6,15 @@ struct SetupSteps:View {
         VStack(alignment:.leading,spacing:12) {
             GuideLine("1","准备 LuLu","安装 LuLu 4.6.0，按系统提示启用网络扩展并允许过滤。已有配置无需手动修改。")
             GuideLine("2","选好必需应用","点「开启保护」，按本机建议勾选浏览器、通讯和远程工具。在应用管理可调整助手、锁定重要项。")
-            GuideLine("3","确认开启","核对清单并授权辅助功能。FlowGuard 2.4 自动配置 LuLu、导入规则并核对。可随时点「恢复原配置」。")
+            GuideLine("3","确认开启","核对清单并授权辅助功能。FlowGuard 2.8.0 自动配置 LuLu、导入规则并核对。可随时点「恢复原配置」。")
         }
     }
 }
 
 struct Welcome: View {
     @ObservedObject var m:Model
-    @State private var selection:UsageMode = .monitor
+    @State private var selection:UsageMode = .manage
+    @State private var smart = true
     @State private var steps = false
     var first:Bool { m.ledger.mode == nil }
     var body:some View {
@@ -23,17 +24,24 @@ struct Welcome: View {
                     .foregroundStyle(.white).frame(width:46,height:46).background(teal,in:RoundedRectangle(cornerRadius:13))
                 VStack(alignment:.leading,spacing:4) {
                     Text(steps ? "开启保护只需三步" : first ? "欢迎使用 FlowGuard" : "选择使用模式").font(.system(size:20,weight:.semibold))
-                    Text(steps ? "进入应用管理后，你可以先挑选应用，再开启保护。" : "统计保存在本机，随时可以在设置中切换模式。").hint()
+                    Text(steps ? "确认前会保留当前防火墙设置。" : "统计保存在本机，随时可以在设置中切换模式。").hint()
                 }
             }
-            if steps {
+            if steps && smart {
+                VStack(alignment:.leading,spacing:12) {
+                    GuideLine("1","准备 LuLu 4.6.0","首次安装请按系统提示启用网络扩展及过滤功能。")
+                    GuideLine("2","确认自由联网","核对需要保留的限制。在辅助功能中允许 FlowGuard 操作 LuLu，无需选择白名单。")
+                    GuideLine("3","查看流量","按下载速度找到高用量应用。关闭开关限制新连接，打开恢复允许。")
+                }.padding(16).panel()
+            } else if steps {
                 SetupSteps().padding(16).panel()
                 Label("若网络受限，在 LuLu 中切回原配置。请勿向 Default 导入。",systemImage:"exclamationmark.triangle.fill").hint(amber)
             } else {
-                option(.monitor,"waveform.path.ecg","查看实时网速和用量排行，发现后台下载。无需 LuLu 或辅助功能权限。")
-                option(.manage,"switch.2","指定哪些应用和组件可以联网。需要 LuLu 4.6.0，可选择自动同步或手动导入。")
+                option(.manage,"network","默认允许应用和服务联网。发现流量过高时，关闭对应开关即可。",guided:true)
+                option(.manage,"lock.shield","默认禁止未放行的新连接。可能影响网页、登录和远程控制，适合高级用户。",guided:false)
+                option(.monitor,"waveform.path.ecg","只查看网速和用量，无需 LuLu 或辅助功能。")
                 if m.managing && selection == .monitor {
-                    Label("将停止自动同步。已有 LuLu 规则仍会生效，白名单草稿保留。",systemImage:"exclamationmark.triangle.fill").hint(amber)
+                    Label("暂停规则同步，已有 LuLu 规则仍生效。未同步的修改需先核对。",systemImage:"exclamationmark.triangle.fill").hint(amber)
                 } else {
                     Label("确认开启保护前，现有防火墙规则保持不变。",systemImage:"lock.shield").hint(teal)
                 }
@@ -49,24 +57,24 @@ struct Welcome: View {
                 }
                 if steps { Button("上一步") { steps = false } }
                 Spacer()
-                Button(steps ? "进入应用管理" : selection == .manage ? "查看配置步骤" : "开始监控") {
+                Button(steps ? (smart ? "继续配置" : "进入应用管理") : selection == .manage ? "查看配置步骤" : "开始监控") {
                     if selection == .manage && !steps { steps = true }
-                    else { m.chooseMode(selection) }
+                    else if selection == .manage { m.chooseStrategy(free:smart) } else { m.chooseMode(.monitor) }
                 }.keyboardShortcut(.defaultAction).buttonStyle(PrimaryButtonStyle())
             }
         }.padding(26).frame(width:552).background(cloud).foregroundStyle(ink).tint(.accentColor)
-            .onAppear { selection = m.ledger.mode ?? .monitor }
+            .onAppear { selection = m.offeringMonitor ? .monitor : m.ledger.mode ?? .manage; m.offeringMonitor=false; smart = first || m.freeView || m.freePreparing || m.ledger.mode == .monitor }
     }
-    func option(_ mode:UsageMode,_ icon:String,_ detail:String) -> some View {
-        let active = selection == mode
-        return Button { selection = mode } label:{
+    func option(_ mode:UsageMode,_ icon:String,_ detail:String,guided:Bool = false) -> some View {
+        let active = selection == mode && (mode == .monitor || smart == guided)
+        return Button { selection = mode; smart = guided } label:{
             HStack(alignment:.top,spacing:14) {
                 Image(systemName:icon).font(.system(size:19)).foregroundStyle(active ? Color.accentColor : secondaryInk)
                     .frame(width:30,height:26)
                 VStack(alignment:.leading,spacing:7) {
                     HStack {
-                        Text(mode.title).font(.system(size:15,weight:.semibold))
-                        if mode == .monitor { Text("推荐").chip(teal) }
+                        Text(mode == .monitor ? mode.title : (guided ? "自由联网" : "严格白名单")).font(.system(size:15,weight:.semibold))
+                        if guided { Text("推荐").chip(teal) } else if mode == .manage { Text("进阶").chip(amber) }
                         Spacer()
                         Image(systemName:active ? "checkmark.circle.fill" : "circle").foregroundStyle(active ? Color.accentColor : secondaryInk)
                     }.frame(height:25)

@@ -44,16 +44,21 @@ private struct UsageGraph:View {
                         BarMark(x:.value("日期",String(dates[i].suffix(5))),y:.value("上传",series[i].up))
                             .foregroundStyle(blue).cornerRadius(2)
                     }
-                }.chartXAxis {
-                    AxisMarks(values:dates.enumerated().filter { $0.offset % max(1,(dates.count+5)/6) == 0 }.map { String($0.element.suffix(5)) }) {
-                        AxisValueLabel()
-                    }
-                }.chartYAxis {
+                }.chartXAxis(.hidden).chartYAxis {
                     AxisMarks(values:.automatic(desiredCount:4)) { value in
                         AxisGridLine()
                         AxisValueLabel { if let n = value.as(Double.self) { Text(Traffic.show(Int64(n))) } }
                     }
                 }
+                GeometryReader { proxy in
+                    let ticks = HistoryTicks.indices(count:dates.count,width:proxy.size.width)
+                    HStack(spacing:0) {
+                        ForEach(ticks,id:\.self) { i in
+                            if i != 0 { Spacer(minLength:0) }
+                            Text(String(dates[i].suffix(5))).font(.caption.monospacedDigit()).fixedSize()
+                        }
+                    }.foregroundStyle(secondaryInk)
+                }.frame(height:14)
             }
         }.padding(16).frame(maxWidth:.infinity).frame(height:183).panel()
     }

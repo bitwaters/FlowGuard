@@ -132,7 +132,10 @@ struct PanelFocus {
 final class LuLuPanel {
     let target:NSRunningApplication
     let app:AXUIElement
-    init(_ target:NSRunningApplication) {
+    let quiet:QuietFocus?
+    private var ownedPanel:AXUIElement?
+    init(_ target:NSRunningApplication,quiet:QuietFocus? = nil) {
+        self.quiet = quiet
         self.target = target
         app = AXUIElementCreateApplication(target.processIdentifier)
         AXUIElementSetMessagingTimeout(app,0.7)
@@ -155,10 +158,18 @@ final class LuLuPanel {
         PanelMatch.isPanel(id:w.identifier,role:w.role,title:w.title)
     }
     var relatedFront:Bool {
+        if let quiet { return quiet.safe }
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return false }
         return pid == target.processIdentifier || pid == getpid()
     }
+    // A quiet attempt is confined to the one verified, newly created open
+    // panel. Never activate LuLu, raise a window, or set focus in this path.
     func hasFocus(_ panel:AXUIElement) -> Bool {
+        if quiet != nil {
+            guard relatedFront, !target.isTerminated, panel.same(ownedPanel), isPanel(panel) else { return false }
+            let panels = windows.filter(isPanel)
+            return panels.count == 1 && panel.same(panels.first)
+        }
         guard !target.isTerminated, relatedFront, app.flag("AXFrontmost") || target.isActive else { return false }
         if let focus = app.one("AXFocusedWindow") {
             if panel.same(focus) { return true }
@@ -170,7 +181,7 @@ final class LuLuPanel {
         return panel.flag("AXFocused") || panel.same(app.one("AXMainWindow"))
     }
     func handoff() {
-        guard relatedFront, !target.isTerminated else { return }
+        guard quiet == nil, relatedFront, !target.isTerminated else { return }
         DispatchQueue.main.sync {
             guard self.relatedFront, !self.target.isTerminated else { return }
             if NSApp.isActive {
@@ -182,6 +193,11 @@ final class LuLuPanel {
         }
     }
     func acquire(_ panel:AXUIElement) throws {
+        if quiet != nil {
+            guard relatedFront else { throw EditorInterruption.input }
+            guard hasFocus(panel), sheet(panel) == nil else { throw EditorInterruption.panel }
+            return
+        }
         var retry = PanelFocus()
         let start = SyncTiming.now
         repeat {
@@ -237,7 +253,15 @@ final class LuLuPanel {
               let item = bar.children.first, item.role == "AXMenuBarItem" else {
             throw FlowError.issue("未找到 LuLu 菜单，请显示菜单栏图标后重试。")
         }
+        // AppKit may expose a permanently attached submenu while the status
+        // item is idle. Only a user selection or active LuLu indicates use.
         let alreadyOpen = item.children.first(where:{ $0.role == "AXMenu" })
+        if quiet != nil {
+            guard relatedFront else { throw EditorInterruption.input }
+            guard !target.isActive, !item.flag("AXSelected"),
+                  alreadyOpen?.children.contains(where: { $0.flag("AXSelected") }) != true
+            else { throw EditorInterruption.menu }
+        }
         if alreadyOpen == nil { item.act() }
         guard let menu = wait(2,{ item.children.first(where: { $0.role == "AXMenu" }) }) else {
             throw FlowError.issue("无法展开 LuLu 菜单，请检查菜单栏图标是否可见。")
@@ -247,9 +271,9 @@ final class LuLuPanel {
     func isRules(_ w:AXUIElement) -> Bool {
         w.string("AXIdentifier") == "Rules" || ["LuLu 规则","LuLu Rules","LuLu 規則"].contains(w.title)
     }
-    func openImport() throws -> AXUIElement {
+    func openImport(profile:String = ManagedProfile.name) throws -> AXUIElement {
         let old = windows
-        guard relatedFront else { throw EditorInterruption.left }
+        guard relatedFront else { throw EditorInterruption.input }
         guard !old.contains(where:{ isPanel($0) || $0.flag("AXModal") || $0.children.contains { $0.role == "AXSheet" } }) else {
             throw FlowError.issue("请先处理 LuLu 已打开的对话框。")
         }
@@ -257,19 +281,20 @@ final class LuLuPanel {
         var pressed = false
         defer { if !pressed { menu.act("AXCancel") } }
         let entries = menu.children
-        guard entries.contains(where:{ PanelMatch.isProfile($0.title) }),
+        guard entries.contains(where:{ PanelMatch.isProfile($0.title,name:profile) }),
               entries.contains(where:{ ["LuLu: 启用","LuLu: 可用","LuLu: enabled","LuLu: 已啟用"].contains($0.title) }),
               let rules = entries.first(where:{ $0.role == "AXMenuItem" && ["规则","Rules","規則"].contains($0.title) }) else {
-            throw FlowError.issue("LuLu 菜单未显示启用的「FlowGuard RC1」，请检查后重试。")
+            throw FlowError.issue("LuLu 菜单没有显示目标配置或过滤未启用。")
         }
         func importItem() -> AXUIElement? {
             rules.children.first(where:{$0.role == "AXMenu"})?.children.first {
                 $0.role == "AXMenuItem" && PanelMatch.isImport($0.title) && $0.flag("AXEnabled")
             }
         }
+        guard relatedFront else { throw EditorInterruption.input }
         if importItem() == nil { rules.act() }
         let entry = wait(1.5,importItem)
-        guard relatedFront else { throw EditorInterruption.left }
+        guard relatedFront else { throw EditorInterruption.input }
         guard let command = entry, command.submitOnce() else {
             throw FlowError.issue("未找到 LuLu 的「规则 → 导入」菜单。")
         }
@@ -289,6 +314,7 @@ final class LuLuPanel {
             }
             throw FlowError.issue("未收到 LuLu 的打开面板，请关闭已有弹窗后重试。")
         }
+        ownedPanel = panel
         return panel
     }
     func sheet(_ panel:AXUIElement) -> AXUIElement? {
@@ -439,7 +465,7 @@ final class LuLuPanel {
         try acquire(panel)
         panelReady = SyncTiming.now
         trace("ready",panel)
-        let deadline = SyncTiming.now + 12
+        let deadline = SyncTiming.now + (quiet == nil ? 12 : 4)
         var found:Item?
         while SyncTiming.now < deadline, AXIsProcessTrusted(), !target.isTerminated {
             if !hasFocus(panel) || sheet(panel) != nil { try acquire(panel) }
@@ -448,10 +474,11 @@ final class LuLuPanel {
         }
         guard let item = found else {
             trace("no-item",panel)
+            if quiet != nil { throw EditorInterruption.panel }
             throw FlowError.issue(sawRows ? "在限定时间内未找到本次链接，请确认 LuLu 文件窗口显示桌面后重试。" : "无法读取 LuLu 的文件列表，请检查窗口和桌面访问权限。")
         }
         try check()
-        guard relatedFront else { throw EditorInterruption.left }
+        guard relatedFront else { throw EditorInterruption.input }
         guard hasFocus(panel), sheet(panel) == nil, matches(item,file:file) else {
             throw FlowError.issue("文件列表已变化，已取消。")
         }
@@ -464,6 +491,7 @@ final class LuLuPanel {
             (item.row,"AXFocused",kCFBooleanTrue)
         ]
         for (e,attr,value) in options {
+            if quiet != nil && attr == "AXFocused" { continue }
             guard hasFocus(panel), sheet(panel) == nil, matches(item,file:file) else {break}
             let result = AXUIElementSetAttributeValue(e,attr as CFString,value)
             PanelLog.append("select "+attr+"="+String(result.rawValue))
@@ -472,7 +500,8 @@ final class LuLuPanel {
                 return
             }
         }
-        guard relatedFront else { throw EditorInterruption.left }
+        guard relatedFront else { throw EditorInterruption.input }
+        if quiet != nil { throw EditorInterruption.panel }
         let state = "chosen="+String(hasSelection(panel,file:file))+" open="+String(openButton(panel)?.flag("AXEnabled")==true)
         PanelLog.append(state)
         throw FlowError.issue("已找到本次链接，但未确认文件被选中。未导入。")
@@ -485,7 +514,7 @@ final class LuLuPanel {
             if !relatedFront { throw EditorInterruption.left }
             throw FlowError.issue("LuLu 窗口或所选文件变化，未确认打开。")
         }
-        guard relatedFront else { throw EditorInterruption.left }
+        guard relatedFront else { throw EditorInterruption.input }
         // A timed-out Open may already be in flight. Never replay it.
         guard open.submitOnce() else {
             throw FlowError.issue("LuLu 窗口或所选文件变化，未确认打开。")
@@ -499,7 +528,7 @@ final class LuLuPanel {
         guard let button = alert.find({ $0.role == "AXButton" && ["OK","好","确定","確定"].contains($0.title) },maxDepth:5),
               relatedFront, button.submitOnce() else { return }
         if closeNewRules, relatedFront, let rules = wait(0.55,{ self.windows.first(where:self.isRules) }),
-           !rules.flag("AXModal"), sheet(rules) == nil { rules.one("AXCloseButton")?.act() }
+           relatedFront, !rules.flag("AXModal"), sheet(rules) == nil { rules.one("AXCloseButton")?.act() }
     }
 }
 
@@ -551,22 +580,31 @@ enum LuLuImport {
     static func run(_ file:URL, bytes:Data, before:Firewall, plan:Policy.SetOfRules) throws -> Firewall {
         try submit(file,bytes:bytes,before:before,plan:plan,initial:false)
     }
-    static func submit(_ file:URL, bytes:Data, before:Firewall, plan:Policy.SetOfRules, initial:Bool) throws -> Firewall {
-        try ManagedProfile.validate(plan)
-        if initial { try SetupSafety.bootstrap(before,plan:plan) }
-        else { try SyncGuard.validate(before) }
-        guard before.profile == ManagedProfile.name, before.installed != nil,
+    static func submit(_ file:URL, bytes:Data, before:Firewall, plan:Policy.SetOfRules, initial:Bool, free:FreeTransfer? = nil) throws -> Firewall {
+        let destination = free == nil ? ManagedProfile.name : FreePolicy.name
+        if let free {
+            guard !initial, free.after == plan else { throw FlowError.issue("自由模式请求已变化。") }
+            try free.check(before,expected:free.before)
+        } else {
+            try ManagedProfile.validate(plan)
+            if initial { try SetupSafety.bootstrap(before,plan:plan) }
+            else { try SyncGuard.validate(before) }
+        }
+        guard before.profile == destination, before.installed != nil,
               try JSONDecoder().decode(Policy.SetOfRules.self,from:bytes) == plan else {
             throw FlowError.issue("目标配置或规则不符，未打开 LuLu。")
         }
         guard AXIsProcessTrusted() else { throw FlowError.issue("请在「辅助功能」中允许 FlowGuard。") }
         let target = try LuLuTarget.running()
-        let ui = LuLuPanel(target)
+        let quiet = try QuietFocus.permitted && !initial && free?.creating != true
+            ? QuietFocus(target:target.processIdentifier) : nil
+        let ui = LuLuPanel(target,quiet:quiet)
         let alreadyShowingRules = ui.windows.contains(where:ui.isRules)
         let previous = NSWorkspace.shared.frontmostApplication
         defer {
             // Do not steal focus if the user has moved on to a different app.
-            if !alreadyShowingRules, let previous, previous != target, !previous.isTerminated, target.isActive {
+            if let quiet { quiet.restoreIfNeeded() }
+            else if !alreadyShowingRules, let previous, previous != target, !previous.isTerminated, target.isActive {
                 DispatchQueue.main.async {
                     if target.isActive, previous.processIdentifier == getpid(),
                        NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier {
@@ -575,7 +613,7 @@ enum LuLuImport {
                 }
             }
         }
-        guard ui.relatedFront else { throw EditorInterruption.left }
+        guard ui.relatedFront else { throw EditorInterruption.input }
         guard let desktop = FileManager.default.urls(for:.desktopDirectory,in:.userDomainMask).first else {
             throw FlowError.issue("无法确定本机桌面路径。")
         }
@@ -592,17 +630,18 @@ enum LuLuImport {
                   try Data(contentsOf:file) == bytes else {
                 throw FlowError.issue("无法确认 LuLu 或待导入文件，已停止。")
             }
-            try SetupSafety.identities(plan)
+            if let free { try free.verifyIdentities() } else { try SetupSafety.identities(plan) }
             let observed = Firewall.inspect(nil)
-            if initial { try SetupSafety.bootstrap(observed,plan:plan,previous:before) }
+            if let free { try free.check(observed,expected:free.before) }
+            else if initial { try SetupSafety.bootstrap(observed,plan:plan,previous:before) }
             else { try SyncGuard.unchanged(observed,since:before) }
         }
         try check()
         PanelLog.append("import begin count=\(plan.count)")
         let began = SyncTiming.now
-        guard ui.relatedFront else { throw EditorInterruption.left }
-        ui.handoff()
-        let panel = try ui.openImport()
+        guard ui.relatedFront else { throw EditorInterruption.input }
+        if quiet == nil { ui.handoff() }
+        let panel = try ui.openImport(profile:destination)
         let selected:TimeInterval
         do {
             try ui.choose(file,in:panel,check:check)
@@ -615,9 +654,10 @@ enum LuLuImport {
         }
         guard var result = ui.wait(5,{
             let state = Firewall.inspect(plan)
-            return state.profile == ManagedProfile.name && state.matches ? state : nil
+            return state.profile == destination && state.matches ? state : nil
         }) else { throw ReadbackIssue.notYetMatched }
-        if initial { try SetupSafety.beforeDeny(result,plan) }
+        if let free { try free.check(result,expected:plan) }
+        else if initial { try SetupSafety.beforeDeny(result,plan) }
         else { try SyncGuard.verify(result,plan) }
         PanelLog.append("readback count=\(plan.count)")
         let verified = SyncTiming.now

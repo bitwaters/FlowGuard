@@ -13,7 +13,12 @@ import Darwin
         for event in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
                       NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             observers.append(center.addObserver(forName:event,object:nil,queue:.main) { [weak self,weak model] _ in
-                Task { @MainActor in if let model { self?.changed(model) } }
+                Task { @MainActor in
+                    if let model {
+                        if event == NSWorkspace.didLaunchApplicationNotification { model.correlation?.wake() }
+                        self?.changed(model)
+                    }
+                }
             })
         }
         for folder in Program.mutableRoots {
@@ -87,6 +92,9 @@ extension Program {
             for key in programs.compactMap({ $0.value.ownerID == owner ? $0.key : nil }) {
                 programs[key] = nil; observedKeys[key] = nil
             }
+        }
+        for item in ledger.freeBook?.retainedPrograms ?? [] where programs[item.id] == nil {
+            programs[item.id] = item
         }
         installedOwners = owners; catalogLoaded = true
     }

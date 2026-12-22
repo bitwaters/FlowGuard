@@ -175,6 +175,10 @@ struct DeltaMeter {
 }
 
 struct Ledger: Codable {
+    // Kept apart from strict revisions. A missing field preserves the legacy mode.
+    var switchJournal:PendingSwitch?
+    var freeBook:FreeBook?
+    var preferFree:Bool?
     var returnProfile:String?
     var managedByThisInstallation:Bool?
     var allowed = [String:Program]()
@@ -187,6 +191,10 @@ struct Ledger: Codable {
     var lastRules: [String: [LuRule]]?
     var lastSelected: [String]?
     var pinnedIdentities: [String:String]?
+    var smartProtection:Bool?
+    var assistantAlerts:Bool?
+    var healthAlerts:Bool?
+    var showCPU:Bool?
     var autoSync: Bool?
     var syncMode:SyncMode?
     var terminalTree: Bool?

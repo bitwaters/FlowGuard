@@ -4,11 +4,12 @@ import Network
 import UniformTypeIdentifiers
 
 enum SectionTab: String, CaseIterable {
-    case live = "联网监控", library = "应用管理", history = "流量统计", setup = "设置"
+    case live = "联网监控", library = "应用管理", blocks = "异常诊断", history = "流量统计", setup = "设置"
     var icon:String {
         switch self {
         case .live: return "waveform.path.ecg"
         case .library: return "square.grid.2x2"
+        case .blocks: return "stethoscope"
         case .history: return "chart.bar.xaxis"
         case .setup: return "gearshape"
         }
@@ -16,7 +17,62 @@ enum SectionTab: String, CaseIterable {
 }
 
 @MainActor final class Model: ObservableObject {
-    @Published var preferencesPage = PreferencesPage.protection
+    @Published var freeSetup:FreeSetup?
+    @Published var freeReview:FreeReview?
+    @Published var freeBusy = false
+    @Published var freeError = ""
+    @Published var freeDraftStrict = false
+    @Published var freeNeedsFocus = false
+    var freeTask:Task<Void,Never>?
+    var freeToken = UUID()
+    var assistant = BlockTimeline() {
+        willSet {
+            // A retry storm changes the counts, not the badges on other pages.
+            // Keep the full, current evidence even between traffic refreshes.
+            if !coalescingRetries { objectWillChange.send() }
+        }
+    }
+    private var coalescingRetries = false
+    func receiveTimeline(_ updated:BlockTimeline) {
+        coalescingRetries = tab != .blocks && assistant.trace == nil &&
+            updated.partial == assistant.partial && updated.rows.keys == assistant.rows.keys &&
+            updated.groups.keys == assistant.groups.keys &&
+            updated.rows.allSatisfy { path, row in
+                row.attribution == assistant.rows[path]?.attribution &&
+                    row.candidates == assistant.rows[path]?.candidates
+            }
+        defer { coalescingRetries = false }
+        assistant = updated
+    }
+    @Published var services = [KnownService]()
+    @Published var launchers = [LauncherHint]()
+    var nextToolScan = Date.distantPast
+    var nextNewToolCheck = Date.distantPast
+    var correlation:DependencySampler?
+    var retest:Retest?
+    var pendingFiles = [String:KnownService]()
+    @Published var checks = NetworkChecks()
+    var dnsRequest:UUID?
+    @Published var serviceChange:ServiceChange?
+    @Published var scanningServices = false
+    var health = HealthMonitor()
+    var healthProfile:String?
+    var healthChecking = false
+    var healthEpoch = UUID()
+    var nextVitals = Date.distantPast
+    var incompleteUntil = Date.distantPast
+    @Published var cpuValues = [String:Double]()
+    @Published var incidents = [HealthRecord]()
+    @Published var healthDetail:String?
+    @Published var healthIssue = ""
+    @Published var streamFailed = false
+    @Published var focusBlock:String?
+    var stream:BlockStream?
+    var restartStreamAt = Date.distantPast
+    var streamTimer:Timer?
+    var assistantPopup:((KnownService?)->Void)?
+    @Published var preferencesPage = PreferencesPage.general
+    @Published var expandedPreference = ""
     @Published var profiles = ProfileList()
     @Published var profileChange:ProfileChange?
     @Published var viewingRules:SavedProfile?
@@ -52,6 +108,8 @@ enum SectionTab: String, CaseIterable {
     @Published var waiting = false
     @Published var pausedForFocus = false
     var queuedApproval:SyncReview?
+    var quietPolicy = QuietPolicy()
+    var backgroundReady: @MainActor () -> Bool = { false }
     var editorInFront: @MainActor () -> Bool = { true }
     @Published var syncing = false
     @Published var syncError = ""
@@ -78,10 +136,17 @@ enum SectionTab: String, CaseIterable {
     }
     var inspectedAt:Date?
     var inspectionExpired:Bool { inspectedAt.map { Date().timeIntervalSince($0) > 30 } ?? false }
-    var blocksQuit:Bool { handlingStop || syncing || waiting || preparing || !pending.isEmpty }
+    var blocksQuit:Bool { freeBusy || handlingStop || syncing || waiting || preparing || !pending.isEmpty }
     @Published var fault = ""
     @Published var lastRead:Date?
-    @Published var ledger = Ledger()
+    // One comparison per model revision, shared by all visible rows. Do not
+    // cache firewall status, timeouts, or the signature checks used by sync.
+    private var cachedPaths:[String]?
+    private var cachedDirty:Bool?
+    private var cachedVerificationMatch:Bool?
+    @Published var ledger = Ledger() {
+        didSet { cachedPaths = nil; cachedDirty = nil; cachedVerificationMatch = nil }
+    }
     @Published var expanded = Set<String>()
     @Published var indexing = false
     let catalogWatch = CatalogWatch()
@@ -95,12 +160,19 @@ enum SectionTab: String, CaseIterable {
     @Published var pending = Set<String>()
     @Published var plans = [String:FamilyPlan]()
     @Published var verifying = Set<String>()
-    var roots = [String:Program]()
-    var programs = [String:Program]()
+    private var familyCache:[Family]?
+    var roots = [String:Program]() { didSet { familyCache = nil } }
+    var programs = [String:Program]() { didSet { familyCache = nil } }
     var groupCount: Int { Set(live.keys.map { programs[$0]?.ownerID ?? $0 }).count }
     var groups: [Family] {
-        if managing { return Family.collect(programs, roots:roots) }
-        let active = programs.filter { live[$0.key] != nil }
+        if managing {
+            if let familyCache { return familyCache }
+            let result = Family.collect(programs,roots:roots)
+            familyCache = result
+            return result
+        }
+        let tracked = Set(incidents.filter(\.active).map(\.id))
+        let active = programs.filter { live[$0.key] != nil || tracked.contains($0.key) }
         var owners = [String:Program]()
         for p in active.values {
             if let owner = p.bundle, owners[owner] == nil || p.isMain { owners[owner] = p }
@@ -109,7 +181,7 @@ enum SectionTab: String, CaseIterable {
     }
     var activeDraftCount:Int { ledger.ownerCount }
     var historyByApp:[String:Traffic] { Family.rollup(history) }
-    var canEdit:Bool { profileChange == nil && !handlingStop && sharingOffer == nil && managing && validState && !wizard && pendingReview == nil && pathConsent == nil &&
+    var canEdit:Bool { transitionPrompt == nil && !freeBusy && freeSetup == nil && freeReview == nil && serviceChange == nil && profileChange == nil && !handlingStop && sharingOffer == nil && managing && validState && !wizard && pendingReview == nil && pathConsent == nil &&
         !preparing && !showReview && pending.isEmpty && !setupDialog }
     var live = [String:[Int32]]()
     var terminalChildren = Set<String>()
@@ -122,10 +194,24 @@ enum SectionTab: String, CaseIterable {
     var month:[String:Traffic] { ledger.totals(prefix:String(Ledger.day().prefix(7))) }
     var history:[String:Traffic] { range == 0 ? daily : range == 1 ? month : range == 2 ? session : ledger.week() }
     var rate:Traffic { graph.last ?? Traffic() }
-    var selected:[String] { ledger.allowed.keys.sorted() }
+    var selected:[String] {
+        if let cachedPaths { return cachedPaths }
+        let paths = ledger.allowed.keys.sorted()
+        cachedPaths = paths
+        return paths
+    }
+    var verificationMatches:Bool {
+        if let cachedVerificationMatch { return cachedVerificationMatch }
+        let matches = verifiedSelection == ledger.selection
+        cachedVerificationMatch = matches
+        return matches
+    }
     var dirty:Bool {
+        if let cachedDirty { return cachedDirty }
         guard let rules = ledger.lastRules else { return !selected.isEmpty }
-        return !ledger.selection.matches(rules) || ledger.lastSelected != selected
+        let changed = !ledger.selection.matches(rules) || ledger.lastSelected != selected
+        cachedDirty = changed
+        return changed
     }
     func setTerminalCommands(_ on:Bool) {
         guard canEdit, !syncing, !locked.contains(TerminalScope.executable), ledger.allowed[TerminalScope.executable] != nil,
@@ -149,7 +235,9 @@ enum SectionTab: String, CaseIterable {
     var statusUpdate: ((String)->Void)?
     @Published var validState = true
     @Published var identityIssue:String?
-    @Published var verifiedSelection:RuleSelection?
+    @Published var verifiedSelection:RuleSelection? {
+        didSet { cachedVerificationMatch = nil }
+    }
     @Published var cleanupWarning = ""
     var timedOutRules:Policy.SetOfRules?
     var stateBackup:URL?
@@ -159,8 +247,10 @@ enum SectionTab: String, CaseIterable {
         do {
             if FileManager.default.fileExists(atPath:url.path) {
                 ledger = try Ledger.readValidated(url)
+                freeReviewRequired = ledger.freeBook?.draft != nil
                 if dirty { ledger.requiresApproval = true }
                 programs = ledger.added.merging(ledger.allowed){ _,b in b }
+                for p in ledger.freeBook?.retainedPrograms ?? [] where programs[p.id] == nil { programs[p.id] = p }
                 for (path,name) in ledger.names where programs[path] == nil && path.hasPrefix("/") &&
                       FileManager.default.isExecutableFile(atPath:path) {
                     programs[path] = Program(path:path,name:name)
@@ -173,12 +263,18 @@ enum SectionTab: String, CaseIterable {
         }
         wizard = validState && ledger.mode == nil
     }
+    @Published var freeReviewRequired = false
+    @Published var transitionPrompt:TransitionPrompt?
+    @Published var diagnosticPane = 0
+    @Published var offeringMonitor=false
+    var deferredTransition:ModeDestination?
+    var resumeChoice:Bool?
     var startServices:Bool = true
     func start() {
         guard startServices else { return }
         guard !started, ledger.mode != nil || !validState else { return }
         started = true
-        if validState && managing { cleanAbandonedImports() }
+        if validState { cleanAbandonedImports() }
         checkPermission()
         watch.pathUpdateHandler = { [weak self] path in
             let isCostly = path.isExpensive, low = path.isConstrained
@@ -189,10 +285,17 @@ enum SectionTab: String, CaseIterable {
             }
         }
         watch.start(queue:DispatchQueue(label:"FlowGuard.path"))
-        if managing { refreshCatalog(); refreshFirewallIfDue() }
+        if managing { refreshCatalog(); refreshFirewallIfDue(); scanServices() }
+        streamTimer = Timer.scheduledTimer(withTimeInterval:0.5,repeats:true) { [weak self] _ in
+            Task { @MainActor in
+                self?.assistantTick()
+                if self?.freeNeedsFocus == true { self?.resumeFreeIfReady() }
+                if self?.pausedForFocus == true { self?.resumeWhenReady() }
+            }
+        }
         sample()
         timer = Timer.scheduledTimer(withTimeInterval:2,repeats:true) { [weak self] _ in
-            Task { @MainActor in self?.checkPermission(); self?.resumeWhenReady(); self?.refreshFirewallIfDue(); self?.checkCatalogIfDue(); self?.sample() }
+            Task { @MainActor in self?.checkPermission(); self?.resumeWhenReady(); self?.resumeFreeIfReady(); self?.refreshFirewallIfDue(); self?.checkCatalogIfDue(); self?.sample() }
         }
     }
     func refreshCatalog(_ additions:[Program]? = nil) {
@@ -238,7 +341,7 @@ enum SectionTab: String, CaseIterable {
             if all {
                 let different = versions != catalogVersions
                 reconcileCatalog(owners)
-                if notice == "正在重新扫描应用…" { notice = "已识别 \(owners.count) 个应用。新应用默认不放行。" }
+                if notice == "正在重新扫描应用…" { notice = "已识别 \(owners.count) 个应用。新应用\(freeActive ? "默认允许" : strictActive ? "默认不放行" : "遵循当前防火墙配置")。" }
                 catalogVersions = versions
                 if different { catalogRevision += 1 }
                 webService = web
@@ -296,7 +399,7 @@ enum SectionTab: String, CaseIterable {
     func expand(_ group:Family) {
         showDetails(group.id)
         guard expanded.contains(group.id) else { return }
-        if plan(for:group) == nil { prepare(group) }
+        if managing && !freeView && plan(for:group) == nil { prepare(group) }
     }
     func setFamily(_ group:Family,on:Bool) {
         guard canEdit, on || !protects(group) else { return }
@@ -339,7 +442,7 @@ enum SectionTab: String, CaseIterable {
         inspect()
     }
     func inspect() {
-        guard managing, !reviewing, !syncing else { return }
+        guard managing, !reviewing, !syncing, !freeBusy else { return }
         reviewing = true
         let token = UUID(), includeProfiles = startServices
         inspectionToken = token
@@ -353,7 +456,7 @@ enum SectionTab: String, CaseIterable {
                 let started = SyncTiming.now
                 let status = service.inspect(rules)
                 let renew = refreshEarly && status.profile == ManagedProfile.name
-                let issue = service.verifySelection(selection,renew:renew)
+                let issue = status.profile == FreePolicy.name ? nil : service.verifySelection(selection,renew:renew)
                 if renew && issue == nil {
                     for path in Policy.system.keys { _ = try? VerifiedExecutables.shared.refresh(path) }
                 }
@@ -365,19 +468,33 @@ enum SectionTab: String, CaseIterable {
             if syncing || !managing || activeOperation != nil { return }
             guard rules == ledger.lastRules, selection == ledger.selection else { inspect(); return }
             if let list { profiles = list }
-            if snapshot.profile != firewall.profile { filter = 0; expanded.removeAll() }
+            if snapshot.profile != firewall.profile {
+                freeTask?.cancel(); freeNeedsFocus = false
+                if snapshot.profile != FreePolicy.name { freeDraftStrict = false; if ledger.freeBook?.draft != nil { freeReviewRequired = true } }
+                diagnosticPane = 0
+                filter = 0; expanded.removeAll(); stopAssistant()
+            }
             if notice == "正在核对当前配置…" {
                 notice = snapshot.profile.isEmpty ? "未读取到配置，请核对 LuLu。" :
                     "已核对「" + snapshot.profile + "」 · " + Date().formatted(date:.omitted,time:.standard)
             }
             identityIssue = issue
-            verifiedSelection = issue == nil ? selection : nil
-            reconcile(snapshot)
+            verifiedSelection = issue == nil && snapshot.profile != FreePolicy.name ? selection : nil
+            if snapshot.profile == FreePolicy.name {
+                firewall = snapshot
+                recoverFreeReceipt(snapshot)
+            } else { reconcile(snapshot) }
+            reviewInterruptedSwitch()
             if offline {
                 cancelQueue(); pendingReview = nil; waitingForPermission = false
                 if dirty && ledger.requiresApproval != true { ledger.requiresApproval = true; save() }
             }
             lastVerified = aligned ? Date() : nil
+            assistantTick()
+            if let choice = resumeChoice, activeProfile != nil {
+                resumeChoice = nil
+                chooseStrategy(free:choice)
+            }
         }
     }
     func sample() {
@@ -389,10 +506,12 @@ enum SectionTab: String, CaseIterable {
                 let inheritance = managing && ledger.includeTerminalCommands
                 let rows = try await Task.detached(priority:.utility) { try NetReader.sample(checkTerminal:inheritance) }.value
                 consume(rows)
+                healthTick(validRates:true)
                 count += 1
                 if count % 6 == 0 { save() }
             } catch {
                 samples.removeAll(); speed = [:]; live = [:]; terminalChildren.removeAll(); terminalPIDs.removeAll(); meter = DeltaMeter(); graph.removeAll()
+                healthTick(validRates:false)
                 fault = error.localizedDescription; statusUpdate?("采集暂停")
             }
         }
@@ -427,6 +546,10 @@ enum SectionTab: String, CaseIterable {
         if !checkOwners.isEmpty {
             for g in groups where checkOwners.contains(g.id) { prepare(g) }
         }
+        if let trace = assistant.trace, trace.active, let retry = trace.retry,
+           !trace.transferred, let lastRead, lastRead >= trace.started, (amounts[retry.id]?.down ?? 0) > 0 {
+            assistant.trace?.transferred = true
+        }
         speed = amounts.mapValues { $0.perSecond(seconds) }
         for (key,amount) in amounts { session[key] = (session[key] ?? Traffic()) + amount }
         ledger.record(amounts)
@@ -438,22 +561,24 @@ enum SectionTab: String, CaseIterable {
         statusUpdate?(menuSpeed)
     }
     func switchTo(_ next:SectionTab) {
-        guard next != .library || managing else { return }
+        if next != .blocks { diagnosticPane = 0 }
+        if next != .blocks { focusBlock = nil }
         tab = next; query = ""; filter = 0; notice = ""; expanded.removeAll()
         if next == .setup { inspect() }
-        if next == .library { refreshCatalog() }
+        if next == .library && managing { refreshCatalog() }
     }
     func authorize(_ p:Program,commit:@escaping (String)->Void) {
         do {
             if let key = try client.identity(p.path)?.key { commit(key); return }
-            pathConsent = p
+            let reviewedPath = LuLuPath.fallback(p.path)
+            pathConsent = Program(path:reviewedPath,name:p.name)
             acceptPath = { [weak self] in
                 guard let self, self.canEdit else { return }
                 do {
-                    guard try self.client.identity(p.path) == nil else {
+                    guard try self.client.identity(p.path) == nil, LuLuPath.fallback(p.path) == reviewedPath else {
                         throw FlowError.issue("程序身份已变化，请重新选择。")
                     }
-                    commit(p.path)
+                    commit(reviewedPath)
                 } catch { self.error = error.localizedDescription }
             }
         } catch { self.error = error.localizedDescription }
@@ -493,15 +618,20 @@ enum SectionTab: String, CaseIterable {
     func visible() -> [Family] {
         let search = query.trimmingCharacters(in:.whitespacesAndNewlines)
         let today = daily, rates = speed, inUse = live, added = ledger.added
+        let incidentIDs = Set(incidents.filter(\.active).map(\.id))
         var result = groups.filter { g in
-            if tab == .live && (search.isEmpty || !managing) && !g.members.contains(where:{inUse[$0.id] != nil}) { return false }
+            if tab == .library && !managing && !g.members.contains(where:{inUse[$0.id] != nil}) { return false }
+            if tab == .live && (search.isEmpty || !managing) && !g.members.contains(where:{inUse[$0.id] != nil || incidentIDs.contains($0.id)}) { return false }
             guard g.matches(search,live:inUse) else { return false }
             switch filter {
-            case 1: return g.members.contains { access($0).allowed }
+            case 1: return freeView ? !freeBlocked(g) : g.members.contains { access($0).allowed }
             case 2: return !g.hasApp
             case 3: return recentOwners.contains(g.id) || g.members.contains { added[$0.id] != nil }
             case 4: return g.total(rates).total > 0
-            case 5: return g.members.allSatisfy { $0.identifiable && !access($0).allowed }
+            case 8: return g.members.count > 1 || g.members.contains { $0.path == TerminalScope.executable }
+            case 9: return g.members.contains { inUse[$0.id] != nil }
+            case 10: return g.total(rates).total >= 1_000_000
+            case 5: return freeView ? freeBlocked(g) : g.members.allSatisfy { $0.identifiable && !access($0).allowed }
             case 6: return g.members.contains { needsAttention($0) }
             default: return true
             }
@@ -513,7 +643,7 @@ enum SectionTab: String, CaseIterable {
         }
         let order = listSort
         let values = Dictionary(uniqueKeysWithValues:result.map { group in
-            (group.id, order.value(group,rates:rates,today:today))
+            (group.id, order.value(group,rates:rates,today:today,cpu:cpuValues))
         })
         result.sort { a,b in
             let left = values[a.id] ?? 0, right = values[b.id] ?? 0

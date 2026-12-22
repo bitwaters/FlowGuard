@@ -82,11 +82,14 @@ struct Dashboard: View {
                         Overview(m:m)
                         if !m.fault.isEmpty {
                             Label(m.fault,systemImage:"exclamationmark.triangle").hint(amber).padding(.horizontal,18)
-                        } else if let first = m.alerts.first {
+                        } else if let item = m.featuredIncident {
+                            HealthBanner(m:m,record:item).padding(.horizontal,18)
+                        } else if let first = m.alerts.first, m.ledger.healthAlerts != false, (m.health.muted[first.id] ?? 0) <= Date().timeIntervalSince1970 {
                             AlertLine(m:m,first:first).padding(.horizontal,18)
                         }
                         Programs(m:m)
                     case .library: Programs(m:m)
+                    case .blocks: DiagnosisPage(m:m)
                     case .history: History(m:m)
                     case .setup: Setup(m:m)
                     }
@@ -119,6 +122,10 @@ struct Dashboard: View {
                 }
             }
         }
+        .sheet(item:$m.transitionPrompt) { item in DecisionSheet(m:m,item:item).interactiveDismissDisabled() }
+        .sheet(item:$m.freeSetup) { setup in FreeSetupSheet(m:m,setup:setup) }
+        .sheet(item:$m.freeReview) { change in FreeReviewSheet(m:m,change:change) }
+        .sheet(item:$m.serviceChange) { change in ServiceDialog(m:m,change:change) }
         .sheet(item:$m.profileChange) { change in ChangeSheet(m:m,change:change) }
         .sheet(item:$m.viewingRules) { profile in RulesSheet(p:profile) }
         .sheet(item:$m.stopRequest) { request in StopSheet(m:m,request:request) }
@@ -132,7 +139,7 @@ struct Dashboard: View {
             Button("取消（推荐）",role:.cancel) { m.finishConsent(false) }
             Button("仅按此路径放行") { m.finishConsent(true) }
         } message: { Text("按路径放行时，替换该位置的程序也可能联网。\n" + (m.pathConsent?.path ?? "")) }
-        .alert("FlowGuard 2.4",isPresented:Binding(get:{m.error != nil},set:{ if !$0 { m.error = nil } })) {
+        .alert("FlowGuard 2.8.0",isPresented:Binding(get:{m.error != nil},set:{ if !$0 { m.error = nil } })) {
             Button("知道了") { m.error = nil }
         } message:{ Text(m.error ?? "") }
     }
@@ -148,13 +155,12 @@ struct Dashboard: View {
                 if compact { overlayOpen.toggle() } else { sidebarHidden.toggle() }
             }.keyboardShortcut("s",modifiers:[.control,.command])
             Text(m.tab.rawValue).font(.system(size:16,weight:.semibold)).fixedSize()
-            if m.managing { ProfilePicker(m:m).padding(.leading,5) }
-            else if m.validState { Button("轻量监控") { m.settings(.general) }.buttonStyle(.plain).chip(teal) }
+            if m.validState { ProfilePicker(m:m).padding(.leading,5) }
             Spacer(minLength:2)
             if listing {
                 if m.managing {
-                    tool("联网诊断","stethoscope") { m.diagnostics = DiagnosticRequest() }.disabled(!m.canEdit || m.waiting)
-                    if !m.readOnlyProfile { tool("添加应用","plus") { m.addProgram() }.disabled(!m.canEdit || m.waiting) }
+                    if m.freeView || m.strictActive { tool("联网诊断","stethoscope") { m.diagnostics = DiagnosticRequest() }.disabled(!m.canEdit || m.waiting) }
+                    if !m.readOnlyProfile && !m.freePreparing { tool("添加应用","plus") { m.addProgram() }.disabled(!m.canEdit || m.waiting) }
                     Divider().frame(height:18).padding(.horizontal,2)
                 }
                 HStack(spacing:6) {
@@ -175,6 +181,15 @@ struct Dashboard: View {
     }
 
     @ViewBuilder var messages:some View {
+        if m.tab != .blocks, let item = m.featuredService {
+            HStack(spacing:10) {
+                Label(item.title + "被拦截",systemImage:"exclamationmark.triangle.fill").fontWeight(.medium)
+                Text(m.originSummary(item) ?? item.impact).lineLimit(1)
+                Spacer()
+                Button("查看并放行…") { m.viewBlock(item) }.buttonStyle(.link)
+                Button { m.dismissReminder(item) } label:{ Image(systemName:"xmark") }.buttonStyle(.plain).help("本次运行不再提醒此服务")
+            }.font(.system(size:12)).foregroundStyle(amber).padding(10).background(amber.opacity(0.09))
+        }
         if !m.validState {
             HStack {
                 Label("本地数据只读，统计和同步已暂停。",systemImage:"exclamationmark.triangle.fill").hint(amber)
@@ -211,6 +226,7 @@ struct Sidebar:View {
                 Image(systemName:item.icon).font(.system(size:15)).foregroundStyle(Color.accentColor).frame(width:18)
                 Text(item.rawValue)
                 Spacer(minLength:0)
+                if item == .blocks && m.attentionCount > 0 { Text(String(m.attentionCount)).chip(amber) }
             }.font(.system(size:13,weight:active ? .semibold : .regular))
             .foregroundStyle(active ? blue : ink).padding(.horizontal,10).frame(height:34)
             .background(active ? Color.accentColor.opacity(0.13) : .clear,in:RoundedRectangle(cornerRadius:7)).contentShape(Rectangle())
@@ -225,7 +241,7 @@ struct Sidebar:View {
                 if let close { Button("收起",action:close).buttonStyle(.link).font(.caption) }
             }.padding(.horizontal,10).padding(.top,60).padding(.bottom,18)
             destination(.live)
-            if m.managing { destination(.library) }
+            destination(.library); destination(.blocks)
             destination(.history)
             Spacer()
             HStack(spacing:10) {
@@ -304,14 +320,14 @@ struct AlertLine:View {
     var body:some View {
         HStack(spacing:8) {
             Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(amber)
-            Text(m.managing ? "\(m.alerts.count) 项未单独放行，仍在传输" : "高流量提醒").font(.system(size:12,weight:.semibold))
+            Text(m.freeActive ? "已禁止新连接，仍在传输" : m.strictActive ? "未放行，仍在传输" : "高流量提醒").font(.system(size:12,weight:.semibold))
             Text(first.displayName + "  " + Traffic.show(m.speed[first.id]?.total ?? 0) + "/s")
                 .hint(amber).lineLimit(1).truncationMode(.middle)
             Spacer(minLength:0)
             Button("查看原因  ›") { details = true }.buttonStyle(.plain).foregroundStyle(amber).font(.system(size:12,weight:.medium)).popover(isPresented:$details,arrowEdge:.bottom) {
                 VStack(alignment:.leading,spacing:11) {
-                    Text(m.managing ? "仍有流量的进程" : "传输较多的进程").font(.headline)
-                    Text(m.managing ? "关闭开关只限制新连接。已有连接或共享服务可能继续传输，可退出相关应用后再检查。" : "进程下载与上传合计达到 1 MB/s 时提醒。仅提示，不限制联网。")
+                    Text(m.freeActive || m.strictActive ? "仍有流量的进程" : "传输较多的进程").font(.headline)
+                    Text(m.freeActive || m.strictActive ? "关闭开关只限制新连接。已有连接或共享服务可能继续传输，可退出相关应用后再检查。" : "进程下载与上传合计达到 1 MB/s 时提醒。仅提示，不限制联网。")
                         .hint().fixedSize(horizontal:false,vertical:true)
                     ScrollView {
                         ForEach(m.alerts,id:\.id) { p in
@@ -320,7 +336,7 @@ struct AlertLine:View {
                     }.frame(height:min(145,CGFloat(m.alerts.count)*25))
                     HStack {
                         Button("查看进程") { m.filter = 6; m.query = ""; details = false }
-                        if m.managing { Button("联网诊断") { details = false; m.diagnostics = DiagnosticRequest(program:first) } }
+                        if m.strictActive || m.freeActive { Button("联网诊断") { details = false; m.diagnostics = DiagnosticRequest(program:first) } }
                     }
                 }.padding(18).frame(width:345)
             }
@@ -344,6 +360,7 @@ struct AlertLine:View {
 }
 
 enum Columns {
+    static let cpu:CGFloat = 61
     static let rate:CGFloat = 91, usage:CGFloat = 92, permission:CGFloat = 112
     static let scope:CGFloat = 163, menu:CGFloat = 24, gap:CGFloat = 10, pad:CGFloat = 18
 }
@@ -369,22 +386,29 @@ struct Programs:View {
         }.buttonStyle(.plain).accessibilityValue(chosen ? (m.listSort.ascending ? "升序" : "降序") : "未排序")
     }
 
-    var filters:some View {
+    func filters(count:Int) -> some View {
         HStack(spacing:8) {
             Picker("筛选",selection:$m.filter) {
                 Text("全部").tag(0)
                 if live {
                     Text("正在传输").tag(4)
-                    Text(m.managing ? "仍有流量" : "高流量").tag(6)
+                    Text("后台服务").tag(2)
+                    Text("高流量").tag(10)
+                    if m.filter == 7 { Text("异常记录").tag(7) }
+                    if m.filter == 6 { Text("仍有流量").tag(6) }
                 } else {
-                    Text(m.readOnlyProfile ? "白名单已选" : m.rulesConfirmed ? "已允许" : "已选择").tag(1)
-                    Text(m.readOnlyProfile ? "白名单未选" : m.rulesConfirmed ? "未放行" : "未选择").tag(5)
+                    Text("后台服务").tag(2)
+                    Text("含组件").tag(8)
+                    Text("运行中").tag(9)
+                    if m.managing { Text("最近添加").tag(3) }
                 }
-                Text("后台服务").tag(2)
-                if !live { Text("最近添加").tag(3) }
+                if m.freeView || m.strictActive {
+                    Text(m.freeView ? "已禁止" : "未放行").tag(5)
+                    if !live { Text("已允许").tag(1) }
+                }
             }.labelsHidden().pickerStyle(.segmented).fixedSize()
             Spacer(minLength:0)
-            if !live {
+            if !live && m.managing {
                 if m.indexing { ProgressView().controlSize(.small) }
                 else {
                     Button { m.refreshCatalog(); m.notice = "正在重新扫描应用…" } label:{
@@ -392,21 +416,22 @@ struct Programs:View {
                     }.buttonStyle(.plain).help("刷新应用列表").accessibilityLabel("刷新应用列表")
                 }
             }
-            Text(live ? (m.query.isEmpty ? "每 2 秒更新" : "含未联网应用") : m.filter == 3 ? "本次新发现及手动添加" : "自动发现新应用")
-                .hint().lineLimit(1).help(live ? "点击列标题排序，指针在列表内时暂停自动排序。" : "开关向右表示允许联网。锁定项会保留在白名单中。")
+            Text(live ? (m.filter == 7 ? "保留最近 10 分钟" : m.query.isEmpty ? "每 2 秒更新" : "含未联网应用") : m.filter == 3 ? "本次新发现及手动添加" : m.managing ? "自动发现新应用" : "仅显示活跃进程")
+                .hint().lineLimit(1).help(live ? "点击列标题排序，指针在列表内时暂停自动排序。" : m.applicationHint)
         }.padding(.horizontal,Columns.pad).frame(height:51)
     }
     var headings:some View {
         HStack(spacing:Columns.gap) {
             header(.name).padding(.leading,22).frame(maxWidth:.infinity,alignment:.leading)
             if live {
+                if m.displaysCPU { header(.cpu,width:Columns.cpu) }
                 header(.download,width:Columns.rate)
                 header(.upload,width:Columns.rate)
             } else {
                 Text("联网组件").frame(width:Columns.scope,alignment:.leading)
             }
             header(.today,width:Columns.usage)
-            if m.managing { Text(m.readOnlyProfile ? "专用白名单" : "联网权限").frame(width:Columns.permission,alignment:.trailing) }
+            if m.managing { Text(m.freePreparing || m.readOnlyProfile ? "当前策略" : m.freeDraftStrict ? "白名单草稿" : "联网权限").frame(width:Columns.permission,alignment:.trailing) }
             Color.clear.frame(width:Columns.menu)
         }.font(.system(size:11.5)).foregroundStyle(secondaryInk)
             .padding(.horizontal,Columns.pad).frame(height:29).background(cloud)
@@ -416,37 +441,79 @@ struct Programs:View {
         VStack(spacing:10) {
             Image(systemName:m.indexing ? "clock" : "magnifyingglass").font(.system(size:23)).foregroundStyle(secondaryInk)
             Text(m.indexing ? "正在识别应用…" : m.filter == 6 && m.query.isEmpty ?
-                 (m.managing && !m.rulesConfirmed ? "核对规则后可查看异常传输" : "当前没有需要关注的传输") : "没有符合条件的应用").font(.headline)
+                 (m.managing && !m.freeView && !m.rulesConfirmed ? "核对规则后可查看异常传输" : "当前没有需要关注的传输") : "没有符合条件的应用").font(.headline)
             if m.filter != 0 || !m.query.isEmpty { Button("查看全部") { m.query = ""; m.filter = 0 } }
             else if m.managing && live { Button("管理应用") { m.switchTo(.library) } }
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
     var body:some View {
-        let sorted = m.visible()
+        let history = live && m.filter == 7
+        let records = live ? m.healthRows : []
+        let sorted = history ? [] : m.visible()
+        let ready = m.freeView && m.freeSafe
         let items = order.isEmpty ? sorted : sorted.sorted { (order[$0.id] ?? .max) < (order[$1.id] ?? .max) }
         let today = m.daily
         VStack(spacing:0) {
-            filters
-            headings
-            if items.isEmpty { empty }
-            else {
-                ScrollView {
-                    LazyVStack(spacing:0) {
-                        ForEach(items) { group in
-                            FamilyRow(m:m,group:group,today:today)
-                            Divider().padding(.leading,82).padding(.trailing,18)
+            filters(count:records.count)
+            if history {
+                if !m.healthIssue.isEmpty { Text(m.healthIssue).hint(amber) }
+                if records.isEmpty {
+                    VStack(spacing:10) {
+                        Text(m.query.isEmpty ? "近期未检测到异常" : "没有匹配的异常记录").font(.headline)
+                        if !m.query.isEmpty { Button("清除搜索") { m.query = "" } }
+                        else { Button("查看全部") { m.filter = 0 } }
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing:0) {
+                            ForEach(records) { item in HealthDetails(m:m,record:item) }
                         }
-                    }
-                }.frame(maxHeight:.infinity)
-                .onHover { inside in
-                    if inside && live {
-                        order = Dictionary(uniqueKeysWithValues:items.enumerated().map { ($1.id,$0) })
-                    } else { order = [:] }
+                    }.frame(maxHeight:.infinity).id([m.query,m.healthDetail ?? ""])
                 }
-                .id(String(m.filter) + m.tab.rawValue + m.query)
+            } else {
+                headings
+                if items.isEmpty { empty }
+                else {
+                    ScrollView {
+                        LazyVStack(spacing:0) {
+                            ForEach(items) { group in
+                                VStack(spacing:0) {
+                                if m.freeView || m.freePreparing || m.readOnlyProfile { FamilyRow(m:m,group:group,today:today).freeRows(ready:ready) }
+                                else { FamilyRow(m:m,group:group,today:today) }
+                                if live && m.expanded.contains(group.id) {
+                                    ForEach(m.incidents.filter { group.ids.contains($0.id) }) { item in
+                                        HealthDetails(m:m,record:item)
+                                    }
+                                }
+                                Divider().padding(.leading,82).padding(.trailing,18)
+                                }.id(group.id)
+                            }
+                        }
+                    }.frame(maxHeight:.infinity)
+                    .onHover { inside in
+                        if inside && live {
+                            order = Dictionary(uniqueKeysWithValues:items.enumerated().map { ($1.id,$0) })
+                        } else { order = [:] }
+                    }
+                    .id(String(m.filter) + m.tab.rawValue + m.query)
+                }
             }
             Divider()
-            if m.readOnlyProfile {
+            if m.freeDraftStrict {
+                HStack {
+                    Label("严格白名单草稿 · 自由联网仍在生效",systemImage:"doc.text").hint(amber)
+                    Spacer()
+                    Button("返回自由联网") { m.freeDraftStrict=false; m.switchTo(.live) }
+                    Button("核对并开启…") { m.presentSetup() }.buttonStyle(PrimaryButtonStyle()).disabled(!m.canEdit || m.blocksQuit)
+                }.padding(.horizontal,18).frame(height:44).background(cloud)
+            }
+            else if m.freeView { FreeBar(m:m) }
+            else if m.freePreparing {
+                HStack { Text("尚未启用自由联网，当前防火墙保持原状。").hint(); Spacer()
+                    Button("开启自由联网") { m.offerFree() }.buttonStyle(PrimaryButtonStyle())
+                }.padding(.horizontal,18).frame(height:50).background(cloud)
+            }
+            else if m.readOnlyProfile {
                 HStack {
                     Label("其他配置只读 · 已暂停同步",systemImage:"eye").hint()
                     Spacer()
@@ -457,10 +524,10 @@ struct Programs:View {
             else if m.managing { ActionBar(count:items.count,m:m) }
             else {
                 HStack {
-                    Label("仅统计本机用量，包含局域网流量",systemImage:"info.circle").hint()
+                    Label("仅监控 · 保持原防火墙规则",systemImage:"info.circle").hint()
                     Spacer()
                     Text("\(items.count) 项").hint()
-                    Button("模式设置") { m.settings(.general) }.buttonStyle(.link)
+                    Button("切换模式…") { m.wizard = true }.buttonStyle(.link)
                 }.font(.system(size:12)).padding(.horizontal,18).frame(height:34).background(cloud)
             }
         }

@@ -32,7 +32,7 @@ struct ProgramTools:View {
         Menu {
             if m.managing {
                 Button("联网诊断…") { m.diagnostics = DiagnosticRequest(program:p) }
-                if (family?.members ?? [p]).contains(where:{ m.live[$0.id] != nil }) || p.isMain {
+                if (family?.members ?? [p]).contains(where:{ m.live[$0.id] != nil }) || p.isMain || m.cpuValues[p.id] != nil {
                     let protected = StopTarget.protected(p,locks:m.locked)
                     Button("结束进程…") { m.presentStop(p,group:family,block:false) }
                         .disabled(protected || !m.canEdit || m.blocksQuit)
@@ -183,7 +183,11 @@ struct FamilyRow:View {
                 VStack(alignment:.leading,spacing:2) {
                     Text(name).font(.system(size:13,weight:.semibold)).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(expanded ? blue : ink)
-                    Text(text).font(.system(size:11)).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle)
+                    if let alert = m.incidents.first(where:{ $0.active && $0.program.ownerID == group.id }), m.tab == .live {
+                        Text(alert.current?.tags.first ?? "异常记录").font(.system(size:11)).foregroundStyle(amber).lineLimit(1)
+                    } else {
+                        Text(text).font(.system(size:11)).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle)
+                    }
                 }
                 Spacer(minLength:0)
             }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
@@ -192,7 +196,7 @@ struct FamilyRow:View {
     }
     func scope(_ p:Program) -> String? {
         guard m.tab == .library else { return nil }
-        if p.path == TerminalScope.executable { return m.ledger.includeTerminalCommands ? "主程序及命令" : "仅主程序" }
+        if p.path == TerminalScope.executable { return (m.freeView ? m.activeProfile?.terminal == "主程序及子进程" : m.managing && m.ledger.includeTerminalCommands) ? "主程序及命令" : "仅主程序" }
         if p.name == NetworkComponents.web { return "共享服务" }
         if p.bundle == nil { return p.isSystemTool ? "系统服务" : "后台程序" }
         if m.ledger.pinnedIdentities?[p.id] == NetworkComponents.safari || group.id.hasSuffix("/Safari.app") {
@@ -216,6 +220,7 @@ struct FamilyRow:View {
         return VStack(spacing:0) {
             HStack(spacing:10) {
                 identity(main,group.title,text,expanded:expanded) { m.expand(group) }
+                if m.displaysCPU { CPUCell(m:m,entries:group.members) }
                 TrafficValues(speed:group.total(m.speed),usage:group.total(today),scope:scope(main))
                 AccessControl(m:m,name:group.title,on:picked,locked:m.protects(group),
                               shared:!picked && permissions.contains(.shared),
@@ -253,6 +258,7 @@ struct FamilyRow:View {
                 identity(p,p.displayName,p.displayName == p.name ? p.detail : p.name + " · " + p.detail,expanded:expanded) {
                     m.showDetails(p.id)
                 }
+                if m.displaysCPU { CPUCell(m:m,entries:[p]) }
                 TrafficValues(speed:m.speed[p.id] ?? Traffic(),usage:today[p.id] ?? Traffic(),scope:scope(p))
                 AccessControl(m:m,name:p.displayName,on:checked,locked:m.locked.contains(p.id),
                               system:Policy.isDefault(p),shared:m.access(p) == .shared,inherited:m.access(p) == .terminal,

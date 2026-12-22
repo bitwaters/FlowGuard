@@ -36,7 +36,7 @@ import SwiftUI
         let token = generation
         let input = ProtectionInventory.snapshot(m)
         Task {
-            let initial = !offeredServices && m.ledger.lastRules == nil && m.ledger.managedByThisInstallation != true
+            let initial = m.smartProtection && !offeredServices && m.ledger.lastRules == nil && m.ledger.managedByThisInstallation != true
             let (fresh,verified) = await Task.detached(priority:.userInitiated) { (input.scan(),initial ? SystemServices.verified() : [:]) }.value
             guard generation == token else { return }
             if initial {
@@ -140,7 +140,7 @@ struct ProtectionSheet:View {
             }
             if !m.setupAccess {
                 VStack(alignment:.leading,spacing:6) {
-                    Text("辅助功能可控制其他应用界面。请只授权 FlowGuard 2.4，本应用仅用它操作 LuLu 和导入窗口。").hint()
+                    Text("辅助功能可控制其他应用界面。请只授权 FlowGuard 2.8.0，本应用仅用它操作 LuLu 和导入窗口。").hint()
                     HStack {
                         Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
                         Button("打开辅助功能设置") { m.openPermissionSettings() }

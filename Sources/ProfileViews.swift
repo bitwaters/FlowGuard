@@ -2,22 +2,23 @@ import SwiftUI
 
 extension SavedProfile {
     var icon:String { dedicated ? "checkmark.shield.fill" : name == "Default" ? "desktopcomputer" : permitsUnknown ? "globe" : "folder.fill" }
-    var color:Color { dedicated ? teal : name == "Default" ? secondaryInk : permitsUnknown ? .orange : blue }
+    var color:Color { dedicated ? teal : name == "Default" ? secondaryInk : name == FreePolicy.name ? blue : permitsUnknown ? .orange : blue }
     var permitsUnknown:Bool {
         let p = options
         return (p["passiveMode"] as? NSNumber)?.boolValue == true && (p["passiveModeAction"] as? NSNumber)?.intValue == 0 && rules["*"] == nil
     }
-    var kind:String { dedicated ? "专用白名单" : name == "Default" ? "默认配置" : permitsUnknown ? "被动允许" : "LuLu 配置" }
+    var kind:String { name == FreePolicy.name ? "自由联网" : dedicated ? "专用白名单" : name == "Default" ? "默认配置" : permitsUnknown ? "被动允许" : "LuLu 配置" }
 }
 @MainActor extension Model {
     var sortedProfiles:[SavedProfile] {
         profiles.items.sorted { a,b in
+            if (a.name == FreePolicy.name) != (b.name == FreePolicy.name) { return a.name == FreePolicy.name }
             if a.dedicated != b.dedicated { return a.dedicated }
             if (a.name == "Default") != (b.name == "Default") { return a.name == "Default" }
             return a.count == b.count ? a.name < b.name : a.count > b.count
         }
     }
-    var readOnlyProfile:Bool { managing && offline && ledger.managedByThisInstallation == true }
+    var readOnlyProfile:Bool { managing && !freeActive && !freePreparing && !freeDraftStrict && (!offline ? !strictActive : ledger.managedByThisInstallation == true || ledger.freeBook != nil) }
     func refreshStatus() {
         if reviewing { notice = "正在核对当前配置…"; return }
         notice = "正在核对当前配置…"
@@ -56,36 +57,23 @@ struct ProfilePicker:View {
     @ObservedObject var m:Model
     @State private var open = false
     var body:some View {
-        let tone = m.rulesConfirmed ? teal : blue
         Button { open.toggle() } label:{
             HStack(spacing:6) {
-                Image(systemName:m.rulesConfirmed ? "checkmark.shield.fill" : "square.3.layers.3d")
-                Text(m.firewall.profile.isEmpty ? "配置管理" : m.profileTitle(m.firewall.profile))
-                    .lineLimit(1).truncationMode(.middle).frame(maxWidth:120)
-                    .fixedSize(horizontal:false,vertical:true)
+                Image(systemName:m.modeIcon)
+                Text(m.activeLabel).lineLimit(1).truncationMode(.middle)
                 Image(systemName:"chevron.down").font(.system(size:9,weight:.medium))
-            }.font(.system(size:12,weight:.medium)).foregroundStyle(tone)
-                .padding(.horizontal,10).frame(height:28).background(tone.opacity(0.09),in:RoundedRectangle(cornerRadius:7)).contentShape(Rectangle())
-        }.buttonStyle(.plain).fixedSize(horizontal:true,vertical:true)
-            .help("切换 LuLu 配置 · " + m.firewall.profile).accessibilityLabel("切换配置")
-            .popover(isPresented:$open,arrowEdge:.bottom) {
-                VStack(alignment:.leading,spacing:3) {
-                    Text("切换配置").hint().padding(6)
-                    ScrollView {
-                        VStack(spacing:1) {
-                            ForEach(m.sortedProfiles) { p in
-                                let active = m.firewall.profile == p.name
-                                MenuRow(icon:active ? "checkmark" : nil,title:m.profileTitle(p.name),value:active ? "查看规则" : "\(p.count) 条") {
-                                    open = false
-                                    if active { m.viewingRules = p } else { m.requestProfile(p) }
-                                }.help(p.name)
-                            }
-                        }
-                    }.frame(height:CGFloat(min(m.profiles.items.count,7))*33)
-                    Divider()
-                    MenuRow(icon:"square.3.layers.3d",title:"管理配置…") { open = false; m.settings(.profiles) }
-                }.frame(width:254).padding(9).onAppear { m.inspect() }
-            }
+            }.font(.system(size:12,weight:.medium)).foregroundStyle(m.modeColor)
+                .padding(.horizontal,10).frame(height:28).background(m.modeColor.opacity(0.09),in:RoundedRectangle(cornerRadius:7))
+        }.buttonStyle(.plain).help(m.activeSummary).accessibilityLabel("切换联网模式")
+        .popover(isPresented:$open,arrowEdge:.bottom) {
+            VStack(alignment:.leading,spacing:3) {
+                Text("联网模式").hint().padding(6)
+                ModeItems(m:m){open=false}
+                Divider()
+                MenuRow(icon:"square.3.layers.3d",title:"配置管理…") { open=false;m.settings(.profiles) }
+                MenuRow(icon:"wand.and.stars",title:"配置向导…") {open=false;m.wizard=true}
+            }.frame(width:250).padding(9)
+        }
     }
 }
 
@@ -95,7 +83,7 @@ struct ProfilePage:View {
     @State private var alias = ""
     @State private var more = false
     var body:some View {
-        PrefHeader(icon:"square.3.layers.3d",color:blue,heading:"配置管理",detail:"仅「\(m.profileTitle(ManagedProfile.name))」支持在 FlowGuard 内编辑白名单。") {
+        PrefHeader(icon:"square.3.layers.3d",color:blue,heading:"配置管理",detail:"自由联网和严格白名单独立保存。其他配置仅供查看。") {
             Button { m.refreshStatus() } label:{ Label(m.reviewing ? "正在刷新" : "刷新配置",systemImage:"arrow.clockwise") }.disabled(m.syncing || m.reviewing)
         }
         VStack(alignment:.leading,spacing:8) {
@@ -114,7 +102,7 @@ struct ProfilePage:View {
             }
         }
         HStack {
-            Label("切换只改变当前配置，各配置的规则保持原样。",systemImage:"info.circle").hint(ink)
+            Label("切换前核对保护项。需要更新规则时会单独确认。",systemImage:"info.circle").hint(ink)
             Spacer()
             Button("了解更多") { more.toggle() }.buttonStyle(.link).popover(isPresented:$more) {
                 Text("简称只保存在本机。切换会通过辅助功能操作 LuLu，确认前会核对锁定项。切到其他配置后暂停同步，切回专用配置后重新核对。").padding().frame(width:320)
@@ -163,17 +151,21 @@ struct ChangeSummary:View {
             Text(change.source.name + "   →   " + target.name).fontWeight(.medium).textSelection(.enabled)
             VStack(alignment:.leading,spacing:10) {
                 LabeledContent("目标规则",value:"\(target.count) 条")
-                LabeledContent("白名单编辑",value:target.dedicated ? "专用配置" : "仅查看")
+                LabeledContent("联网管理",value:target.name == FreePolicy.name ? "自由联网" : target.dedicated ? "严格白名单" : "仅查看")
                 LabeledContent("终端放行",value:target.terminal)
                 LabeledContent("锁定程序",value:"\(change.selection.locks.count - missing.count) / \(change.selection.locks.count) 项明确放行")
             }.padding(14).panel()
             if let issue = target.issue(change.selection) { Text(issue).hint(amber) }
-            if !missing.isEmpty {
+            if let repair=change.repair {
+                Text("切换时将重新导入自由联网规则，仅更新锁定程序。").hint(amber)
+                if !repair.added.isEmpty { Text("新增放行 · "+repair.added.joined(separator:"、")).font(.callout) }
+                if !repair.removed.isEmpty { Text("移除旧放行 · "+repair.removed.joined(separator:"、")).font(.callout) }
+            } else if !missing.isEmpty {
                 Text("未单独放行 · " + missing.map { change.selection.apps[$0]?.name ?? URL(fileURLWithPath:$0).lastPathComponent }.joined(separator:"、"))
                     .hint(amber).lineLimit(3)
             }
             Text(target.permitsUnknown ? "未匹配规则的应用也可联网，可能增加流量。" :
-                target.dedicated ? "按专用规则限制新连接。切换后重新核对，不导入规则。" :
+                target.dedicated ? "严格模式将拒绝未放行的新连接，可能影响登录、网页和远程连接。切换不会重写白名单。" :
                 "新连接将遵循目标配置，可能被拦截或询问。专用白名单暂停同步。")
                 .hint().fixedSize(horizontal:false,vertical:true)
         }
@@ -190,7 +182,7 @@ struct ChangeSheet:View {
                 Button("取消") { m.profileChange = nil }.keyboardShortcut(.cancelAction)
                 Spacer()
                 if change.target.issue(change.selection) == nil {
-                    Button("确认切换") { m.changeProfile(change) }.buttonStyle(.borderedProminent)
+                    Button(change.repair == nil ? "确认切换" : "更新保护项并切换") { m.changeProfile(change) }.buttonStyle(.borderedProminent)
                 } else {
                     Button("查看目标规则") { m.profileChange = nil; m.viewingRules = change.target }
                 }

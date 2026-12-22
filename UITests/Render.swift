@@ -6,6 +6,7 @@ import AppKit
     static func main() throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        if let icon=NSImage(contentsOfFile:"docs/icon.png") { app.applicationIconImage=icon }
         app.appearance = NSAppearance(named:.aqua)
         let out = URL(fileURLWithPath:CommandLine.arguments[2])
         let m = Model(base:URL(fileURLWithPath:CommandLine.arguments[1]).appendingPathComponent("Preview"))
@@ -125,11 +126,44 @@ import AppKit
         m.firewall.installed = rules; m.firewall.systemVerified = true
         m.firewall.matches = true; m.firewall.passiveDeny = true; m.firewall.strict = true
         m.authorized = true; m.ledger.autoSync = true
+        m.ledger.managedByThisInstallation=true
+        m.inspectedAt=Date()
+        let options = try PropertyListSerialization.data(fromPropertyList:["passiveMode":1,"passiveModeAction":1,"passiveModeRules":0,"allowLocalHost":0,"allowDNS":1],format:.xml,options:0)
+        m.profiles.items=[SavedProfile(name:ManagedProfile.name,rules:rules,preferences:options)]
         guard m.rulesConfirmed else { throw FlowError.issue("Preview rules do not match") }
         m.net = "计费网络"; m.costly = true
         m.graph[m.graph.count-1] = m.speed.values.reduce(Traffic(),+)
         m.tab = .live
         try capture(Dashboard(m:m),"live")
+        m.services = [.git,KnownService(kind:.shell,title:"SSH 客户端",program:Program(path:"/usr/bin/ssh",name:"ssh"),key:"com.apple.ssh")]
+        m.assistant.ingest(DenialReport(entries:[
+            Denial(path:KnownService.gitPath,count:2,last:""),
+            Denial(path:"/usr/bin/ssh",count:1,last:""),
+            Denial(path:"/tmp/example",count:3,last:"")
+        ]),now:Date())
+        m.announceIfNeeded()
+        try capture(Dashboard(m:m),"assistant-banner",width:810,height:610)
+        m.viewBlock()
+        try capture(Dashboard(m:m),"blocked")
+        try capture(Dashboard(m:m),"blocked-small",width:810,height:610)
+        try capture(ServiceDialog(m:m,change:ServiceChange(service:.git,granting:true,baseline:m.ledger.selection)),"grant",fit:true)
+        try capture(BlockToast(service:.git,open:{},close:{}),"toast",width:362,height:118)
+        let caller = CallerEvidence(ownerID:"/Applications/Sample.app",chain:["示例编辑器","git","git-remote-http"],foreground:true,terminal:false)
+        let call = Denial(path:KnownService.gitPath,count:2,last:"",attribution:.linked(caller))
+        let related = Denial(path:"/usr/bin/ssh",count:1,last:"",attribution:.linked(caller))
+        let moment = Date()
+        m.assistant.trace = nil
+        m.assistant.ingest(DenialReport(entries:[call,related]),now:moment)
+        m.focusBlock = m.assistant.rows[KnownService.gitPath]?.id
+        try capture(Dashboard(m:m),"dependencies",width:960,height:702)
+        try capture(Dashboard(m:m),"dependencies-small",width:810,height:610)
+        m.assistant.trace = nil
+        m.tab = .setup; m.preferencesPage = .protection; m.expandedPreference="services"
+        try capture(Dashboard(m:m),"services",width:955,height:610)
+        m.expandedPreference="alerts"
+        try capture(Dashboard(m:m),"reminders",width:955,height:610)
+        m.preferencesPage = .protection; m.tab = .live; m.stopAssistant()
+
         m.expand(m.groups.first { $0.id == safari.ownerID }!)
         try capture(Dashboard(m:m),"inline")
         app.appearance = NSAppearance(named:.darkAqua)
@@ -145,7 +179,6 @@ import AppKit
         try capture(Dashboard(m:m),"permission",width:956,height:610)
         m.authorized = true
         m.tab = .setup
-        let options = try PropertyListSerialization.data(fromPropertyList:["passiveMode":1,"passiveModeAction":1],format:.xml,options:0)
         m.profiles.items = [ManagedProfile.name,"Default","Home","Work","Mobile"].map { SavedProfile(name:$0,rules:rules,preferences:options) }
         try capture(Dashboard(m:m),"settings")
         try capture(MenuCard(m:m,select:{ _ in },navigate:{ _ in }),"menu",fit:true)
@@ -153,12 +186,69 @@ import AppKit
         try capture(Dashboard(m:m),"profiles")
         m.preferencesPage = .general
         try capture(Dashboard(m:m),"general",width:810,height:610)
-        m.preferencesPage = .advanced
+        m.preferencesPage = .help
         try capture(Dashboard(m:m),"advanced")
         try capture(ChangeSheet(m:m,change:ProfileChange(source:m.profiles.items[0],target:m.profiles.items[2],selection:m.ledger.selection)),"confirm",fit:true)
         app.appearance = NSAppearance(named:.darkAqua)
         m.tab = .history
         try capture(Dashboard(m:m),"history-dark",width:976,height:655)
         try capture(Welcome(m:m),"welcome-dark",width:552,height:460,fit:true)
+        m.tab = .live; m.filter = 0; m.query = ""; m.expanded = []
+        m.ledger.protectedPaths = []; m.notice = ""
+        let strictState=m.firewall
+        var defaults = rules.filter { Policy.identifiers.contains($0.key) }
+        defaults[assets.path]=[LuRule(key:assets.path,path:assets.path,name:assets.name,action:0)]
+        let opts = try PropertyListSerialization.data(fromPropertyList:["passiveMode":1,"passiveModeAction":0,"passiveModeRules":0,"allowLocalHost":0,"allowDNS":1],format:.xml,options:0)
+        let openPolicy = SavedProfile(name:FreePolicy.name,rules:defaults,preferences:opts)
+        m.profiles.items.append(openPolicy)
+        m.ledger.freeBook = FreeBook(origin:ManagedProfile.name,installed:defaults)
+        m.firewall.profile = FreePolicy.name; m.firewall.passiveAllow = true; m.firewall.passiveDeny = false
+        m.firewall.strict=false; m.firewall.installed = defaults; m.firewall.enabled = true; m.authorized = true
+        try capture(Dashboard(m:m),"free-small",width:810,height:610)
+        app.appearance = NSAppearance(named:.aqua)
+        try capture(Dashboard(m:m),"free-live")
+        m.cpuValues = [assets.path:96.5]
+        let burst = Incident(id:assets.path,retries:240,restarts:3,cpu:97,seconds:19)
+        m.incidents = [HealthRecord(peak:burst,active:true,last:Date().timeIntervalSince1970,related:true)]
+        m.tab = .blocks; m.diagnosticPane = 0; m.filter = 0
+        try capture(Dashboard(m:m),"health-narrow",width:810,height:610)
+        app.appearance = NSAppearance(named:.darkAqua)
+        try capture(Dashboard(m:m),"health-dark")
+        m.incidents[0].exited = true; m.incidents[0].active = false
+        m.programs[assets.path] = nil; m.live[assets.path] = nil
+        try capture(Dashboard(m:m),"health-exited",width:810,height:610)
+        app.appearance = NSAppearance(named:.aqua)
+        m.filter = 0; m.incidents = []
+        m.tab = .setup; m.preferencesPage = .protection
+        try capture(Dashboard(m:m),"free-settings",width:924,height:644)
+        let empty = RuleSelection(apps:[:],pins:[:],locks:[],commands:false)
+        let origin = SavedProfile(name:"Default",rules:defaults,preferences:opts)
+        let setup = FreeSetup(source:origin,base:origin,selection:empty,inherit:[])
+        try capture(FreeSetupSheet(m:m,setup:setup),"free-start",fit:true)
+
+        let freeState=m.firewall
+        m.programs[assets.path]=assets
+        m.live[assets.path]=[123]
+        for (index,mode) in ["monitor","free","strict"].enumerated() {
+            m.ledger.mode=index == 0 ? .monitor : .manage
+            m.firewall=index == 2 ? strictState : freeState
+            m.ledger.preferFree=index == 1
+            m.verifiedSelection=m.ledger.selection
+            m.ledger.lastSelected=m.selected
+            m.query=""; m.expanded=[]; m.expandedPreference=""
+            for (id,page) in SectionTab.allCases.enumerated() {
+                m.tab=page; m.inspectedAt=Date(); m.filter=0
+                if page == .setup {
+                    for (n,item) in PreferencesPage.allCases.enumerated() {
+                        m.preferencesPage=item
+                        try capture(Dashboard(m:m),"mode-\(mode)-settings-\(n)",width:880,height:620)
+                    }
+                } else {
+                    try capture(Dashboard(m:m),"mode-\(mode)-\(id)")
+                    try capture(Dashboard(m:m),"compact-\(mode)-\(id)",width:810,height:610)
+                }
+            }
+            try capture(MenuCard(m:m,select:{ _ in },navigate:{ _ in }),"mode-\(mode)-menu",fit:true)
+        }
     }
 }

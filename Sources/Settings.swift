@@ -8,7 +8,7 @@ import ServiceManagement
     }
 }
 
-private struct SettingBlock<Content:View>:View {
+struct SettingBlock<Content:View>:View {
     let name:String
     @ViewBuilder var content:()->Content
     var body:some View {
@@ -35,29 +35,69 @@ struct Setup:View {
     var body:some View {
         VStack(spacing:0) {
             if m.validState {
-                HStack(spacing:2) {
-                    ForEach(PreferencesPage.allCases,id:\.self) { page in
-                        let selected = m.preferencesPage == page
-                        Button { m.preferencesPage = page } label:{
-                            Label(page.rawValue,systemImage:page.symbol)
-                                .font(.system(size:12.5,weight:selected ? .semibold : .regular))
-                                .frame(width:104,height:29)
-                                .background(selected ? surface : Color.clear,in:RoundedRectangle(cornerRadius:7))
-                                .shadow(color:.black.opacity(selected ? 0.06 : 0),radius:2,y:1)
-                                .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }.padding(3).background(secondaryInk.opacity(0.12),in:RoundedRectangle(cornerRadius:10)).padding(.vertical,18)
+                Picker("设置页面",selection:$m.preferencesPage) {
+                    ForEach(PreferencesPage.allCases,id:\.self) { Text($0.rawValue).tag($0) }
+                }.pickerStyle(.segmented).labelsHidden().frame(width:408).padding(.vertical,18)
             }
             ScrollView {
                 VStack(alignment:.leading,spacing:18) {
                     if !m.validState { recovery }
                     else {
                         switch m.preferencesPage {
-                        case .general: general; modeCard; storage; version
-                        case .protection: if m.managing { protection } else { monitor }
-                        case .profiles: if m.managing { ProfilePage(m:m) } else { monitor }
-                        case .advanced: advanced
+                        case .general: general; HealthPreferences(m:m); storage; modeCard
+                        case .protection:
+                            if m.freeActive || m.freePreparing { FreeSettings(m:m) }
+                            else if !m.managing {
+                                PrefHeader(icon:m.modeIcon,color:m.modeColor,heading:m.activeLabel,detail:m.activeSummary) {
+                                    Button("查看异常"){m.switchTo(.blocks)}
+                                }
+                                SettingBlock(name:"监控范围") { Text("本机流量、CPU 和进程活动。无需 LuLu 或辅助功能。").hint() }
+                            } else if m.readOnlyProfile {
+                                PrefHeader(icon:m.modeIcon,color:m.modeColor,heading:m.activeLabel,detail:m.activeSummary) {
+                                    Button("查看配置"){m.settings(.profiles)}
+                                }
+                            } else {
+                                protection
+                                if m.strictActive {
+                                    SettingBlock(name:"联网助手") {
+                                        DisclosureGroup("拦截提醒",isExpanded:fold("alerts")) { ReminderPage(m:m) }
+                                        Divider()
+                                        DisclosureGroup("功能与服务",isExpanded:fold("services")) { ServicePage(m:m) }
+                                    }
+                                }
+                            }
+                            modeCard
+                        case .profiles:
+                            if m.managing {
+                                ProfilePage(m:m)
+                                if m.freeView { FreeBackupPanel(m:m) }
+                                if m.strictActive { ruleFiles }
+                            } else {
+                                PrefHeader(icon:"square.3.layers.3d",color:blue,heading:"配置管理",detail:"轻量监控只显示本机保存的规则。回到管理模式后可核对和切换配置。") {
+                                    Button("选择模式…"){m.wizard=true}
+                                }
+                                SettingBlock(name:"本机记录") {
+                                    if m.monitorCopies.isEmpty {
+                                        Text("还没有核对过的配置。进入联网管理后可建立专用规则。").hint()
+                                    }
+                                    ForEach(m.monitorCopies) { copy in
+                                        HStack(spacing:10) {
+                                            let free = copy.name.hasPrefix("自由联网")
+                                            Tile(icon:free ? "network":"lock.shield",color:free ? blue:teal,size:34)
+                                            VStack(alignment:.leading,spacing:3) {
+                                                Text(copy.name).fontWeight(.medium)
+                                                Text(free ? "已禁止 \(m.freeCount) 项 · 共 \(copy.count) 条规则" : "共 \(copy.count) 条规则").hint()
+                                            }
+                                            Spacer()
+                                            Button("查看规则") { m.viewingRules=copy }.buttonStyle(.link)
+                                                .accessibilityLabel("查看"+copy.name+"的规则")
+                                        }
+                                        Divider()
+                                    }
+                                    Text("快照仅供查看，不包含待同步的更改。未读取当前防火墙状态。").hint()
+                                }
+                            }
+                        case .help: version; HelpContent().panel(); advanced
                         }
                     }
                 }.frame(maxWidth:682).padding(.horizontal,22).padding(.top,10).padding(.bottom,24).frame(maxWidth:.infinity)
@@ -80,7 +120,7 @@ struct Setup:View {
         } message:{ Text("回到上次核对通过的白名单。不会改动 LuLu。") }
     }
     var version:some View {
-        Text("FlowGuard  " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "2.4.0") + "  ·  构建 " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "29")).hint().frame(maxWidth:.infinity)
+        Text("FlowGuard  " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? BuildInfo.version) + "  ·  构建 " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? BuildInfo.build)).hint().frame(maxWidth:.infinity)
     }
     var recovery:some View {
         SettingBlock(name:"只读模式") {
@@ -102,22 +142,19 @@ struct Setup:View {
             } message: { Text("原文件将另存到应用数据目录。统计和选择将清空，LuLu 原有规则保持不变。") }
         }
     }
+    func fold(_ key:String) -> Binding<Bool> {
+        Binding(get:{ m.expandedPreference == key },set:{ m.expandedPreference = $0 ? key : "" })
+    }
     var modeCard:some View {
-        SettingBlock(name:"使用模式") {
-            HStack {
-                Text((m.ledger.mode ?? .monitor).title).font(.headline)
-                Spacer()
-                Button("切换模式…") { m.wizard = true }
-                    .disabled(!m.validState || m.blocksQuit || m.pendingReview != nil)
-            }
-            if m.managing {
-                Text(m.offline ? "仅在专用配置下同步白名单。" : "开启即放行。关闭限制新连接，已有连接可能继续传输。").hint()
-                DisclosureGroup("如何开启保护",isExpanded:Binding(get:{ guideOpen ?? false },set:{ guideOpen = $0 })) {
-                    SetupSteps().padding(.top,10)
+        SettingBlock(name:m.preferencesPage == .general ? "使用模式" : "其他模式") {
+            if m.preferencesPage == .general {
+                row(m.activeLabel,m.modeIcon,m.modeColor,m.activeSummary) {
+                    Button("切换模式…"){m.wizard=true}.disabled(m.blocksQuit || m.pendingReview != nil)
                 }
             } else {
-                Text("查看实时网速和应用用量。单个进程收发合计达到 1 MB/s 时提醒。").hint()
-                Text("无需 LuLu 或辅助功能。已运行的防火墙仍按原有规则工作。").hint()
+                if m.managing { row("轻量监控","eye",.gray,"只统计流量，LuLu 继续按原规则运行。") { Button("切换…"){m.showMonitorChoice()} } }
+                if !m.freeView { row("自由联网","network",.blue,"推荐 · 默认允许，只限制已禁止的程序。") { Button("切换…"){m.chooseStrategy(free:true)} } }
+                if !m.strictActive { row("严格白名单","lock.shield",teal,"进阶 · 未放行的程序可能无法使用。") { Button("切换…"){m.chooseStrategy(free:false)} } }
             }
         }
     }
@@ -131,9 +168,8 @@ struct Setup:View {
             Text("包含 Wi-Fi、热点和局域网。代理或共享服务可能影响流量归属。").hint()
         }
     }
-    @State private var guideOpen:Bool?
     var general:some View {
-        SettingBlock(name:"通用") {
+        SettingBlock(name:"外观与启动") {
             HStack {
                 Text("外观")
                 Spacer()
@@ -163,12 +199,6 @@ struct Setup:View {
                 })).labelsHidden().toggleStyle(FlowSwitch())
             }
         }
-    }
-    @ViewBuilder var monitor:some View {
-        PrefHeader(icon:"waveform.path.ecg",color:blue,heading:"轻量监控",detail:"当前仅统计本机流量。切换到联网管理后可以查看并切换 LuLu 配置。") {
-            Button("切换模式…") { m.wizard = true }
-        }
-        SetupSteps().padding(18).panel()
     }
     private func row<Content:View>(_ title:String,_ symbol:String,_ color:Color,_ subtitle:String = "",@ViewBuilder _ control:()->Content) -> some View {
         HStack(spacing:10) {
@@ -211,8 +241,7 @@ struct Setup:View {
             }
         }
         if !m.offline { syncBlock }
-        scope
-        runtime
+        if !m.readOnlyProfile { scope; runtime }
         if m.canReturn {
             HStack { Text("开启保护前 · " + (m.ledger.returnProfile ?? "")).hint(); Spacer()
                 Button("恢复原配置…") { m.presentSetup(restore:true) }.disabled(!m.canEdit || m.blocksQuit)
@@ -323,7 +352,7 @@ struct Setup:View {
         }.onAppear { accessExpanded = !m.authorized }
     }
     @ViewBuilder var advanced:some View {
-        if m.managing {
+        if m.freeView || m.strictActive {
             SettingBlock(name:"诊断") {
                 row("联网诊断","stethoscope",.blue,"检查被拦截的连接与应用组件") {
                     Button("开始诊断") { m.diagnostics = DiagnosticRequest() }.disabled(!m.canEdit || m.blocksQuit)
@@ -339,6 +368,9 @@ struct Setup:View {
                 if !m.syncError.isEmpty { Text(m.syncError).hint(amber).textSelection(.enabled) }
             }
         }
+        Button("关于 FlowGuard") { NSApp.orderFrontStandardAboutPanel(nil) }.buttonStyle(.link)
+    }
+    var ruleFiles:some View {
         SettingBlock(name:"数据与规则") {
             if m.managing {
                 DisclosureGroup {
@@ -370,22 +402,17 @@ struct Setup:View {
             }
             row("流量记录","chart.bar.fill",.cyan,"本机保存最近 35 天") { Button("查看统计") { m.switchTo(.history) } }
         }
-        SettingBlock(name:"帮助") {
-            DisclosureGroup("使用帮助") { HelpContent() }
-            Divider()
-            Button("关于 FlowGuard") { NSApp.orderFrontStandardAboutPanel(nil) }.buttonStyle(.link)
-        }
-        version
     }
 }
 struct HelpContent:View {
     var body:some View {
         VStack(alignment:.leading,spacing:14) {
             GuideLine("1","查看流量","列表每 2 秒更新。今日用量包含这台 Mac 的热点、普通 Wi-Fi 和局域网流量。")
-            GuideLine("2","管理联网","开启开关放行主程序和推荐组件。展开应用可调整组件，共享服务会影响多个应用。")
-            GuideLine("3","切换配置","在标题旁或菜单栏选择配置。只有专用白名单支持编辑，切换网络不会自动切换配置。")
+            GuideLine("2","管理联网","打开表示允许。自由联网默认允许，严格白名单默认拒绝。展开应用可核对共享服务和终端命令。")
+            GuideLine("3","切换配置","在标题旁或菜单栏选择配置。两种专用配置分别保存。轻量监控和其他配置不改规则。")
             GuideLine("4","同步规则","同步时 LuLu 窗口可能短暂出现。导入使用临时桌面链接，云同步可能记录链接名称和路径。")
-            GuideLine("5","仍有流量","关闭开关限制新连接。已有连接可能继续传输，可退出对应程序，或在更多菜单中打开联网诊断。")
+            GuideLine("5","依赖排查","Safari 无法打开网页时检查网页网络服务。Git 推送失败时，在异常诊断查看 Git 传输或 SSH 的拦截信息。")
+            GuideLine("6","仍有流量","关闭开关限制新连接。已有连接可能继续传输，可退出对应程序，或在更多菜单中打开联网诊断。")
         }.fixedSize(horizontal:false,vertical:true).padding(12)
     }
 }

@@ -16,14 +16,15 @@ struct RuleSelection:Codable,Equatable {
               Set(rules.keys) == keys.union(Policy.identifiers).union(["*"]) else { return false }
         return keys.allSatisfy { key in
             guard let item = rules[key]?.first else { return false }
-            return pins[item.path] == key && (item.csInfo?.key ?? item.path) == key
+            let path = item.csInfo == nil ? LuLuPath.executable(item.path) : item.path
+            return pins[path] == key && (item.csInfo?.key ?? item.path) == key
         }
     }
 
     func identityProblem(_ read:(String)throws->Identity?) -> String? {
         for (path,program) in apps {
             do {
-                let actual = try read(path)?.key ?? path
+                let actual = try read(path)?.key ?? LuLuPath.fallback(path)
                 if pins[path] == actual { continue }
             } catch { /* A missing or unreadable program is not a match. */ }
             return "「\(program.name)」的身份已变化或无法核实。请检查应用并重新选择。"
@@ -58,6 +59,8 @@ extension Ledger {
     static func readValidated(_ url:URL) throws -> Ledger {
         var state = try JSONDecoder().decode(Ledger.self,from:Data(contentsOf:url))
         try state.ensurePinned()
+        try state.switchJournal?.validate()
+        try state.freeBook?.validate()
         if let plan = state.lastRules {
             try ManagedProfile.validate(plan)
             if let saved = state.confirmedSelection {

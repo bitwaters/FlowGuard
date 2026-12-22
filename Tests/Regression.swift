@@ -88,11 +88,15 @@ final class Fixture {
         let fake = try Fixture()
         try await checkRC2(root.deletingLastPathComponent())
         try checkLayout(root.deletingLastPathComponent())
+        try await checkAssistant(root.deletingLastPathComponent())
+        try checkDependencies(root.deletingLastPathComponent())
+        try checkProcessEvents(root.deletingLastPathComponent())
+        try checkFree(root.deletingLastPathComponent())
         try checkDiscovery(root.deletingLastPathComponent())
         try await checkProfiles(root.deletingLastPathComponent())
         let m = Model(base:root)
         m.startServices = false
-        m.client = fake.service
+        m.ledger.managedByThisInstallation = true; m.client = fake.service
         let app = Fixture.main, helper = Fixture.helper, term = Fixture.terminal
         do {
             var status = Firewall()
@@ -112,7 +116,7 @@ final class Fixture {
             let first = Model(base:root.appendingPathComponent("initial-allow"))
             let fixture = try Fixture()
             first.startServices = false
-            first.client = fixture.service
+            first.ledger.managedByThisInstallation = true; first.client = fixture.service
             first.client.inspect = { expected in
                 var value = fixture.inspect(expected)
                 value.passiveDeny = false; value.passiveAllow = true
@@ -167,7 +171,7 @@ final class Fixture {
             first.inspect(); try await wait(first)
             check(first.manualLink == nil,"successful manual readback removes shortcut")
             check(first.manualIssue != nil && !first.rulesConfirmed && !first.firewall.canStageFirstImport,"non-stock rules cannot enter staging or confirm in allow mode")
-            first.client = fixture.service
+            first.ledger.managedByThisInstallation = true; first.client = fixture.service
             first.inspect(); try await wait(first)
             check(first.rulesConfirmed && first.enableIssue == nil,"strict recheck promotes exact first export")
         }
@@ -194,7 +198,8 @@ final class Fixture {
         m.chooseMode(.monitor)
         m.client.trusted = { fatalError("monitor called AX") }
         m.inspect(); m.checkPermission(); m.enableSync(); m.toggle(app); m.switchTo(.library); m.queueSync()
-        check(m.tab == .live && !m.canEdit && fake.readCount == 0 && !m.automatic && m.selected.isEmpty,"monitor ignores management actions")
+        check(m.tab == .library && !m.canEdit && fake.readCount == 0 && !m.automatic && m.selected.isEmpty,"monitor offers read-only active applications without firewall calls")
+        m.switchTo(.live)
         let copy = Model(base:root)
         check(!copy.wizard && !copy.managing && !copy.automatic,"wizard result persists")
         let csv = ",bytes_in,bytes_out,\nExample,Tool.42,500,100,\ninvalid.0,5,1,\n"
@@ -209,7 +214,7 @@ final class Fixture {
         m.consume(rows); m.speed[app.id] = Traffic(down:950_000,up:60_000)
         check(m.alerts.first == app && m.visible().first?.main == app,"high traffic reminder and monitor grouping")
         check(Family.rollup([app.id:Traffic(down:123),helper.id:Traffic(up:456)])[app.ownerID]?.total == 579,"group helper traffic")
-        m.client = fake.service
+        m.ledger.managedByThisInstallation = true; m.client = fake.service
         m.chooseMode(.manage)
         check(m.managing && !m.automatic && m.canEdit && m.offline,"management begins as an offline draft")
         m.firewall = fake.inspect(nil)
@@ -288,13 +293,16 @@ final class Fixture {
         check(m.selected == [app.id,term.id].sorted() && m.ledger.includeTerminalCommands,"cancel restores all choices and Terminal scope")
         m.disableSync(); m.toggle(term); m.toggleLock([app.id])
         m.chooseMode(.monitor)
+        let pending=Model(base:root)
+        check(m.transitionPrompt != nil && pending.managing && !pending.automatic && pending.locked == [app.id] && pending.selected == [app.id],"unconfirmed switch preserves draft and locks without sync")
+        if let prompt=m.transitionPrompt { m.decide(prompt,apply:false) }
         let again = Model(base:root)
-        check(!again.managing && !again.automatic && again.locked == [app.id] && again.selected == [app.id],"switch preserves draft and locks without sync")
+        check(!again.managing && !again.automatic && again.locked == [app.id] && again.selected == [app.id,term.id].sorted() && again.ledger.includeTerminalCommands,"discard strict edit before monitoring restores confirmed terminal scope")
         check(fake.destinations.allSatisfy { $0 == ManagedProfile.name },"only dedicated target used")
         check(PanelMatch.isProfile("Profile: FlowGuard RC1") && !PanelMatch.isProfile("Profile: Default"),"exact menu target")
         let manual = Model(base:root.appendingPathComponent("Manual"))
         manual.startServices = false
-        manual.client = fake.service
+        manual.ledger.managedByThisInstallation = true; manual.client = fake.service
         manual.chooseMode(.manage)
         manual.toggle(term); manual.setTerminalCommands(true)
         let initialWrites = fake.destinations.count
@@ -344,6 +352,8 @@ final class Fixture {
         try await syncModeChecks(root)
         try await setupTests(root)
         try await choiceTests(root)
+        try checkHealth()
+        try await quietAndHistory(root)
         print("Passed \(count) checks")
     }
 }
@@ -352,7 +362,7 @@ extension Regression {
     private static func seeded(_ base:URL,_ items:[Program]) async throws -> (Model,Fixture) {
         let f = try Fixture()
         let m = Model(base:base)
-        m.startServices = false; m.client = f.service; m.chooseMode(.manage)
+        m.startServices = false; m.ledger.managedByThisInstallation = true; m.client = f.service; m.chooseMode(.manage)
         m.firewall = f.inspect(nil)
         items.forEach { m.toggle($0) }
         m.enableSync(); try await wait(m)
@@ -443,7 +453,7 @@ extension Regression {
             m.discardReview(); try await wait(m)
             check(m.locked == [a.id] && m.rulesConfirmed && m.selected.count == 3,"cancel restores locks, programs and revision")
             let restarted = Model(base:m.base)
-            restarted.startServices = false; restarted.client = f.service
+            restarted.startServices = false; restarted.ledger.managedByThisInstallation = true; restarted.client = f.service
             restarted.inspect(); try await wait(restarted)
             restarted.toggle(tools[0]); try await wait(restarted)
             check(f.saved[tk] != nil && f.saved[hk] != nil && f.destinations.count == 2,"unrelated edit after relaunch cannot apply cancelled decisions")
@@ -454,7 +464,7 @@ extension Regression {
             m.toggle(h); try await wait(m)
             check(m.ledger.requiresApproval == true && f.destinations.count == 1,"offline changes are durably held")
             let copy = Model(base:m.base)
-            copy.startServices = false; copy.client = f.service
+            copy.startServices = false; copy.ledger.managedByThisInstallation = true; copy.client = f.service
             f.profile = ManagedProfile.name; copy.inspect(); try await wait(copy)
             copy.toggle(t); try await wait(copy)
             check(copy.pendingReview?.added.count == 2 && f.saved[hk] == nil && f.saved[tk] == nil,"unrelated edit cannot submit offline grants")
@@ -490,7 +500,7 @@ extension Regression {
                 m.showReview = false
             }
             let copy = Model(base:m.base)
-            copy.startServices = false; copy.client = f.service; f.profile = ManagedProfile.name
+            copy.startServices = false; copy.ledger.managedByThisInstallation = true; copy.client = f.service; f.profile = ManagedProfile.name
             copy.inspect(); try await wait(copy)
             check(copy.enableIssue == nil && copy.manualIssue == nil && !copy.rulesConfirmed,"offline export preserves confirmed version across launch")
             f.saved = copy.ledger.manualExport!.rules
@@ -582,5 +592,97 @@ extension Regression {
                 try Policy.encode(rules).write(to:root.appendingPathComponent(label + ".json"))
             }
         }
+    }
+}
+
+extension Regression {
+    static func quietAndHistory(_ root:URL) async throws {
+        func ready(_ idle:Double = 2,_ unlocked:Bool = true,_ secure:Bool = false,_ regular:Bool = true) -> Bool {
+            QuietPolicy.available(idle:idle,unlocked:unlocked,secure:secure,regular:regular)
+        }
+        check(ready(1.8),"quiet threshold")
+        check(!ready(1.79),"defer while typing")
+        check(!ready(3,false),"locked console")
+        check(!ready(3,true,true),"secure input")
+        check(!ready(3,true,false,false),"no regular foreground app")
+        check(!ready(.nan) && !ready(.infinity),"missing idle clock fails closed")
+        check(QuietPolicy.mayContinue(origin:10,front:10,target:11,untouched:true),"no foreground handoff required")
+        check(!QuietPolicy.mayRestore(origin:10,front:10,target:11,untouched:true),"never reactivate untouched origin")
+        check(QuietPolicy.mayRestore(origin:10,front:11,target:11,untouched:true),"restore only from importer")
+        check(!QuietPolicy.mayRestore(origin:10,front:11,target:11,untouched:false),"input cancels restoration")
+        check(!QuietPolicy.mayContinue(origin:10,front:12,target:11,untouched:true),"no third-party focus chase")
+        var policy = QuietPolicy()
+        for _ in 0..<5 { policy.interrupted(at:0,reason:.input) }
+        check(!policy.permits(at:1) && policy.permits(at:2) && policy.failures == 0,"user activity defers without exhausting retry budget")
+        var menu = QuietPolicy()
+        for _ in 0..<3 { menu.interrupted(at:0,reason:.menu) }
+        check(!menu.permits(at:60) && menu.waitingText.contains("菜单"),"bounded failure reports menu")
+        policy.interrupted(at:2)
+        check(!policy.permits(at:3) && policy.permits(at:4),"first backoff")
+        policy.interrupted(at:4)
+        check(!policy.permits(at:8) && policy.permits(at:9),"second backoff")
+        policy.interrupted(at:9)
+        check(!policy.permits(at:500),"bounded attempts")
+        let a = Fixture.main, b = Fixture.helper
+        let (m,f) = try await seeded(root.appendingPathComponent("QuietModes"),[a])
+        m.editorInFront = { false }
+        let apply = m.client.apply
+        m.client.apply = { file,bytes,before,expected in
+            guard QuietFocus.permitted else { throw FlowError.issue("missing background intent") }
+            return try apply(file,bytes,before,expected)
+        }
+        m.toggle(b); try await wait(m)
+        check(m.pausedForFocus && f.destinations.count == 1,"strict edit waits during input")
+        m.backgroundReady = { true }
+        m.resumeWhenReady(); m.resumeWhenReady(); try await wait(m)
+        check(f.destinations.count == 2 && m.rulesConfirmed,"one quiet import after idle")
+        m.selectSyncMode(.instant)
+        m.toggle(b); try await wait(m)
+        check(f.destinations.count == 3 && m.rulesConfirmed,"instant honors background guard")
+        m.selectSyncMode(.manual)
+        m.toggle(b); m.resumeWhenReady(); try await wait(m)
+        check(f.destinations.count == 3 && m.dirty && !m.pausedForFocus,"manual draft never resumes in background")
+        let (v,g) = try await seeded(root.appendingPathComponent("QuietInterrupted"),[a])
+        v.editorInFront = { false }; v.backgroundReady = { true }
+        v.client.apply = { _,_,_,_ in throw EditorInterruption.left }
+        v.toggle(b); try await wait(v)
+        check(v.quietPolicy.failures == 1 && v.pausedForFocus && v.ledger.pendingImport == nil,"clean precommit interruption")
+        v.quietPolicy = QuietPolicy()
+        v.client.apply = { _,_,_,_ in throw ReadbackIssue.notYetMatched }
+        v.resumeWhenReady(); try await wait(v); v.resumeWhenReady()
+        check(g.destinations.count == 1 && !v.waiting && !v.pausedForFocus && v.timedOutRules != nil,"uncertain submission never replays")
+        var health = HealthMonitor()
+        let life = Vital(lifetime:Lifetime(pid:77,birth:400),cpu:nil)
+        health.ingest([a.id:120,b.id:112],at:1)
+        health.refresh([a.id:[life]],paths:[a.id,b.id],restricted:[],at:1)
+        health.refresh(nil,paths:[a.id,b.id],restricted:[],at:2,gone:{ _ in true })
+        check(health.records[a.id]?.exited == false,"no exit from unavailable snapshot")
+        health.refresh([:],paths:[a.id,b.id],restricted:[],at:3,gone:{ _ in false })
+        check(health.records[a.id]?.exited == false,"missing socket or path cannot prove exit")
+        health.refresh([:],paths:[a.id,b.id],restricted:[],at:4,gone:{ _ in true })
+        health.refresh([:],paths:[a.id,b.id],restricted:[],at:5)
+        check(health.records[a.id]?.exited == true && health.records[a.id]?.active == false && health.records[a.id]?.current == nil,"external exit leaves history without active alarm")
+        v.health = health; v.publishHealth(); v.confirmedExit([b.id])
+        v.programs = [:]; v.live = [:]; v.roots = [:]
+        check(v.healthRows.count == 2 && v.healthRows.allSatisfy(\.exited),"exited helpers survive catalog eviction as independent records")
+        check(v.featuredIncident == nil && v.healthRows.allSatisfy { !$0.active },"no stale warning")
+        v.query = "helper"
+        check(v.healthRows.map(\.id) == [b.id],"search history after exit")
+        v.query = "no-match"; check(v.healthRows.isEmpty,"empty search has zero count")
+        v.revealHealth(health.records[b.id]!)
+        check(v.tab == .blocks && v.diagnosticPane == 0 && v.healthRows.first?.id == b.id && v.healthRows.count == 2,"reveal clears search and shows requested incident")
+        v.recheckHealth(b.id)
+        check(v.healthRows.map(\.id) == [a.id] && v.tab == .blocks && v.diagnosticPane == 0,"recheck affects only one record")
+        health = v.health
+        health.refresh([a.id:[Vital(lifetime:Lifetime(pid:77,birth:401),cpu:0)]],paths:[a.id],restricted:[],at:6)
+        check(health.records[a.id]?.exited == false && health.records[a.id]?.active == false,"PID reuse clears exited label without resurrecting stale denials")
+        for t in stride(from:10,through:600,by:10) {
+            health.refresh([:],paths:[a.id,b.id],restricted:[],at:Double(t))
+        }
+        check(health.records.count == 1,"peak available before time limit")
+        health.refresh([:],paths:[a.id,b.id],restricted:[],at:603)
+        check(health.records[a.id]?.last == 4,"exit records final retry peak once")
+        health.refresh([:],paths:[a.id,b.id],restricted:[],at:604)
+        check(health.records.isEmpty,"history expires after ten minutes without new symptoms")
     }
 }

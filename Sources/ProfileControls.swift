@@ -152,9 +152,11 @@ final class ProfileControls {
         }
         let labels = to == "Default" ? ["默认","Default"] : [to]
         try command(from,menus:[["配置文件","Profiles"],["切换","Switch"]],action:labels,check:check)
-        guard ui.wait(4,{ (try? ProfileCheck.current()) == to ? true : nil }) != nil else { throw fail("未确认配置切换。") }
-        acknowledge(["配置文件已切换","Profile Switched"])
-        try verify(to)
+        do {
+            guard ui.wait(4,{ (try? ProfileCheck.current()) == to ? true : nil }) != nil else { throw fail("未确认配置切换。") }
+            acknowledge(["配置文件已切换","Profile Switched"])
+            try verify(to)
+        } catch { throw SwitchSubmitted(error) }
     }
     private func preferences(_ source:String, profiles:Bool) throws -> AXUIElement {
         let old = ui.windows
@@ -214,8 +216,8 @@ final class ProfileControls {
             guard choice.act(), ui.wait(2,{ view.popup(to) != nil ? true : nil }) != nil else { throw fail("未能确认「" + to[0] + "」。") }
         } catch { button.act("AXCancel"); throw error }
     }
-    func create(from source:String) throws {
-        let name = ProfileCheck.name
+    func create(from source:String, name:String = ProfileCheck.name, check:()throws->Void = {}) throws {
+        guard [ProfileCheck.name,FreePolicy.name].contains(name) else { throw fail("不支持的专用配置。") }
         guard source != name, try !ProfileCheck.exists(name) else { throw fail("同名配置已存在，未覆盖。") }
         let w = try preferences(source,profiles:true)
         defer { finish() }
@@ -248,11 +250,14 @@ final class ProfileControls {
         guard ui.wait(2,{sheet.labelled(["AXStaticText"],["阻止列表：","Block List:","Allow List:"])}) != nil else { throw fail("未找到列表设置。") }
         try click(sheet,next,source)
         guard try !ProfileCheck.exists(name) else { throw fail("同名配置刚刚出现，已停止。") }
+        try check()
         try click(sheet,["添加配置文件","Add Profile"],source)
         submitted = true
-        guard ui.wait(5,{ (try? ProfileCheck.current()) == name ? true : nil }) != nil else { throw fail("未确认新配置。") }
-        acknowledge(["已添加的配置文件","Added Profile"])
-        try verify(name)
+        do {
+            guard ui.wait(5,{ (try? ProfileCheck.current()) == name ? true : nil }) != nil else { throw fail("未确认新配置。") }
+            acknowledge(["已添加的配置文件","Added Profile"])
+            try verify(name)
+        } catch { throw SwitchSubmitted(error) }
     }
     static let localhost = ["允许 localhost 流量","Allow Localhost Traffic","Allow localhost Traffic"]
     private func showTab(_ w:AXUIElement, labels:[String], identifiers:[String]) throws {
@@ -304,4 +309,10 @@ final class ProfileControls {
               w.popup(Self.no) != nil else { throw fail("请在专用配置的「模式」中检查被动模式。") }
         try choose(w,from:Self.allow,to:Self.deny,current:name,check:guardRules)
     }
+}
+
+// Signal only failures after LuLu accepted the exact change action.
+struct SwitchSubmitted:LocalizedError {
+    let errorDescription:String?
+    init(_ error:Error) { errorDescription=error.localizedDescription }
 }
