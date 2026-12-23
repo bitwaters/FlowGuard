@@ -10,17 +10,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bitwaters/FlowGuard/releases/download/v2.4.0/FlowGuard-2.4.0-universal.dmg"><img src="docs/download.png" width="238" alt="下载已发布的 FlowGuard v2.4.0 通用安装包（DMG）"></a><br>
-  <strong>已发布安装包 v2.4.0</strong> · <a href="https://github.com/bitwaters/FlowGuard/releases/latest">查看最新发布</a> · <a href="https://github.com/bitwaters/FlowGuard/releases/download/v2.4.0/SHA256SUMS">校验清单</a> · <a href="https://github.com/bitwaters/FlowGuard/blob/583322dfa235e4222fc1662295d2080da3383e1d/README.md#安装与首次打开">2.4 安装教程</a>
+  <a href="https://github.com/bitwaters/FlowGuard/releases/download/v2.8.0/FlowGuard-2.8.0-universal.dmg"><img src="docs/download.png" width="238" alt="下载 FlowGuard v2.8.0 通用安装包（DMG）"></a><br>
+  <strong>v2.8.0 正式版</strong> · <a href="docs/GUIDE.md">中文安装教程</a> · <a href="https://github.com/bitwaters/FlowGuard/releases/tag/v2.8.0">版本说明</a> · <a href="https://github.com/bitwaters/FlowGuard/releases/download/v2.8.0/FlowGuard-2.8.0-universal.zip">备用 ZIP</a> · <a href="https://github.com/bitwaters/FlowGuard/releases/download/v2.8.0/SHA256SUMS">校验清单</a>
 </p>
-
-> **当前源码为 2.8.0。** 以下截图和教程对应 2.8.0，包含自由联网和异常诊断。上方 2.4.0 安装包尚无这些功能。体验新版请[从源码构建](#从源码构建)。
 
 <p align="center">
   <img src="docs/live.png" width="960" alt="自由联网模式按下载速度排序，屏保与墙纸下载已禁止新连接，原下载仍在传输">
   <br>
   <sub>联网监控 · 2.8.0 模拟数据</sub>
 </p>
+
+## 安装与升级
+
+1. **下载并核对** [通用 DMG](https://github.com/bitwaters/FlowGuard/releases/download/v2.8.0/FlowGuard-2.8.0-universal.dmg)。在终端执行 `shasum -a 256 "$HOME/Downloads/FlowGuard-2.8.0-universal.dmg"`，对照[版本说明中的 SHA-256](https://github.com/bitwaters/FlowGuard/releases/tag/v2.8.0)。
+2. **安装**。升级前先备份规则并退出旧版。双击 DMG，把 **FlowGuard 2.8.0** 拖入 **Applications（应用程序）**。推出磁盘映像，从「应用程序」打开新版。
+3. **选择模式**。只想找出谁在用网，选「轻量监控 → 开始监控」。要限制后台流量，先按[中文教程](docs/GUIDE.md)安装 LuLu 4.6.0，再选「自由联网」。
+
+> **首次打开可能出现安全提示。** 应用采用 Ad Hoc 签名，未经 Apple 公证。请核实来源及校验值，确认信任后再按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 操作。若提示文件损坏、含恶意软件或校验不符，请停止安装。
 
 ## 选择适合你的模式
 
@@ -55,8 +61,6 @@
 ./build.sh package
 ```
 
-打开 `dist/FlowGuard-2.8.0-universal.dmg`，退出旧版，将 FlowGuard 2.8.0 拖入「应用程序」。已有用户请先备份规则，更新后核对辅助功能授权和同步状态。
-
-本项目采用 Ad Hoc 签名，未经 Apple 公证。只运行来自可信来源的构建。下载已发布的安装包时，请对照相应版本的 SHA-256 校验清单。遇到安全提示时，请参阅 [Apple 的说明](https://support.apple.com/zh-cn/102445)，保留系统安全检查。
+安装包、源码和校验清单生成在 `dist/` 目录。本地编译的版本请使用本地同时生成的校验清单。
 
 [2.8 安装和使用教程](docs/GUIDE.md) · [版本说明](RELEASE.md) · [安全与隐私](SECURITY.md) · [界面规范](docs/UI-REFERENCE.md) · [验收清单](docs/ACCEPTANCE.md)
