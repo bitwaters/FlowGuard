@@ -36,7 +36,11 @@ extension SavedProfile {
         if !managing { return "轻量监控" }
         if freeActive { return "自由联网" }
         if strictActive { return "严格白名单" }
-        return firewall.profile.isEmpty ? "等待核对" : "仅查看 · " + firewall.profile
+        if firewall.profile.isEmpty && inspectedAt != nil {
+            if firewall.version.isEmpty { return "待安装 LuLu" }
+            if !firewall.enabled { return "待启用扩展" }
+        }
+        return firewall.profile.isEmpty ? "正在检查" : "仅查看 · " + firewall.profile
     }
     var modeIcon:String { !managing ? "eye" : freeActive ? "network" : strictActive ? "lock.shield.fill" : "folder" }
     var modeColor:Color { !managing ? secondaryInk : freeActive ? blue : strictActive ? teal : amber }

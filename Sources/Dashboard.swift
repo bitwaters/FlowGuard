@@ -139,7 +139,7 @@ struct Dashboard: View {
             Button("取消（推荐）",role:.cancel) { m.finishConsent(false) }
             Button("仅按此路径放行") { m.finishConsent(true) }
         } message: { Text("按路径放行时，替换该位置的程序也可能联网。\n" + (m.pathConsent?.path ?? "")) }
-        .alert("FlowGuard 2.8.0",isPresented:Binding(get:{m.error != nil},set:{ if !$0 { m.error = nil } })) {
+        .alert("FlowGuard 2.8.1",isPresented:Binding(get:{m.error != nil},set:{ if !$0 { m.error = nil } })) {
             Button("知道了") { m.error = nil }
         } message:{ Text(m.error ?? "") }
     }
@@ -508,6 +508,13 @@ struct Programs:View {
                 }.padding(.horizontal,18).frame(height:44).background(cloud)
             }
             else if m.freeView { FreeBar(m:m) }
+            else if m.needsLuLuGuide {
+                HStack {
+                    Text(m.firewall.version.isEmpty ? "正在监控流量。安装 LuLu 后可限制联网。" : "正在监控流量。请完成联网保护设置。").hint()
+                    Spacer()
+                    Button("继续设置") { m.settings(.protection) }.buttonStyle(PrimaryButtonStyle())
+                }.padding(.horizontal,18).frame(height:50).background(cloud)
+            }
             else if m.freePreparing {
                 HStack { Text("尚未启用自由联网，当前防火墙保持原状。").hint(); Spacer()
                     Button("开启自由联网") { m.offerFree() }.buttonStyle(PrimaryButtonStyle())

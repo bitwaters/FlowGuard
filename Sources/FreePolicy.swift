@@ -194,7 +194,7 @@ struct FreeTransfer {
             try repair.validate()
             guard repair.before==before,repair.after==after else { throw FreePolicy.changed }
         } else { try FreePolicy.transition(before,after) }
-        guard state.profile == FreePolicy.name, state.version == "4.6.0", state.enabled, !state.extensionUnknown,
+        guard state.profile == FreePolicy.name, state.version == LuLuRelease.version, state.enabled, !state.extensionUnknown,
               !state.pendingRemoval, state.warnings.isEmpty, state.passiveAllow, !state.passiveDeny, state.systemVerified,
               let actual = state.installed, Policy.compare(actual,expected) else { throw FreePolicy.changed }
     }

@@ -114,6 +114,13 @@ enum SectionTab: String, CaseIterable {
     @Published var syncing = false
     @Published var syncError = ""
     var client = SyncClient()
+    @Published var prerequisites:LuLuReadiness = .checking
+    @Published var installPhase:InstallPhase?
+    @Published var installIssue = ""
+    @Published var offerPinnedVersion = false
+    @Published var requestedSetupAccess = false
+    var setupObserver = UUID()
+    var installTask:Task<Void,Never>?
     @Published var wizard = false
     @Published var setupDialog = false
     @Published var restoring = false
@@ -136,7 +143,7 @@ enum SectionTab: String, CaseIterable {
     }
     var inspectedAt:Date?
     var inspectionExpired:Bool { inspectedAt.map { Date().timeIntervalSince($0) > 30 } ?? false }
-    var blocksQuit:Bool { freeBusy || handlingStop || syncing || waiting || preparing || !pending.isEmpty }
+    var blocksQuit:Bool { installTask != nil || freeBusy || handlingStop || syncing || waiting || preparing || !pending.isEmpty }
     @Published var fault = ""
     @Published var lastRead:Date?
     // One comparison per model revision, shared by all visible rows. Do not
@@ -688,11 +695,9 @@ enum SectionTab: String, CaseIterable {
     }
     func openLuLu() {
         guard managing else { return }
-        if FileManager.default.fileExists(atPath:Firewall.app.path) {
-            NSWorkspace.shared.openApplication(at:Firewall.app,configuration:.init()) { _,err in
-                if let err { DispatchQueue.main.async { self.error = err.localizedDescription } }
-            }
-        } else { NSWorkspace.shared.open(URL(string:"https://objective-see.org/products/lulu.html")!) }
+        if LuLuInstaller.absent(Firewall.app) {
+            NSWorkspace.shared.open(LuLuRelease.site)
+        } else { installOrLaunchLuLu(download:false) }
     }
     func copyPath() {
         guard manualIssue == nil else { return }

@@ -19,7 +19,7 @@ import SwiftUI
         Theme.apply(UserDefaults.standard.string(forKey:"FlowGuardTheme") ?? "auto")
         let menu = NSMenu()
         let appMenu = NSMenu()
-        let appItem = menu.addItem(withTitle:"FlowGuard 2.8.0",action:nil,keyEquivalent:"")
+        let appItem = menu.addItem(withTitle:"FlowGuard 2.8.1",action:nil,keyEquivalent:"")
         menu.setSubmenu(appMenu,for:appItem)
         appMenu.addItem(withTitle:"显示主窗口",action:#selector(show),keyEquivalent:"1").target = self
         appMenu.addItem(withTitle:"设置…",action:#selector(preferences),keyEquivalent:",").target = self
@@ -46,7 +46,7 @@ import SwiftUI
         window = NSWindow(contentRect:NSRect(x:0,y:0,width:1140,height:710),
              styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
         window.delegate = self
-        window.title = "FlowGuard 2.8.0"
+        window.title = "FlowGuard 2.8.1"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -62,7 +62,7 @@ import SwiftUI
             return NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
         }
         status = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
-        status.button?.image = NSImage(systemSymbolName:"shield.lefthalf.filled",accessibilityDescription:"FlowGuard 2.8.0")
+        status.button?.image = NSImage(systemSymbolName:"shield.lefthalf.filled",accessibilityDescription:"FlowGuard 2.8.1")
         status.button?.imagePosition = .imageLeading
         status.button?.font = .monospacedDigitSystemFont(ofSize:11,weight:.medium)
         popover.behavior = .transient
@@ -88,6 +88,10 @@ import SwiftUI
             }
         }
         m.start()
+        if !m.wizard && m.managing && m.ledger.preferFree == true && m.ledger.freeBook == nil &&
+           !m.strictActive && LuLuInstaller.absent(Firewall.app) {
+            m.settings(.protection)
+        }
         menuNeedsUpdate(profiles)
         show()
     }
@@ -170,6 +174,14 @@ import SwiftUI
     }
     func applicationShouldHandleReopen(_ sender:NSApplication,hasVisibleWindows flag:Bool) -> Bool { show(); return true }
     func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
+        if m.installTask != nil {
+            m.installTask?.cancel()
+            Task { @MainActor in
+                await m.installTask?.value
+                sender.reply(toApplicationShouldTerminate:!m.blocksQuit)
+            }
+            return .terminateLater
+        }
         guard !m.blocksQuit else {
             m.notice = "正在核对或提交联网权限，完成后可退出。"
             return .terminateCancel

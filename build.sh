@@ -37,7 +37,7 @@ esac
 
 # A fresh staging directory prevents files from an earlier build entering a release.
 stage="$(mktemp -d "$build/stage.XXXXXXXX")"
-app="$stage/FlowGuard 2.8.0.app"
+app="$stage/FlowGuard $version.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 executable="$app/Contents/MacOS/FlowGuardPreview"
 archs=("$(uname -m)")
@@ -78,13 +78,13 @@ base="FlowGuard-$release-universal"
 source="FlowGuard-$release-source.zip"
 ditto -c -k --norsrc --keepParent "$app" "$stage/$base.zip"
 mkdir "$stage/image"
-ditto --norsrc "$app" "$stage/image/FlowGuard 2.8.0.app"
+ditto --norsrc "$app" "$stage/image/FlowGuard $version.app"
 ln -s /Applications "$stage/image/Applications"
 hdiutil create -quiet -fs HFS+ -format UDZO -volname "FlowGuard $release" \
     -srcfolder "$stage/image" "$stage/$base.dmg"
 hdiutil verify -quiet "$stage/$base.dmg"
 ditto -x -k "$stage/$base.zip" "$stage/extracted"
-codesign --verify --strict --deep --all-architectures "$stage/extracted/FlowGuard 2.8.0.app"
+codesign --verify --strict --deep --all-architectures "$stage/extracted/FlowGuard $version.app"
 python3 -B scripts/release.py "$stage"
 (
     cd "$stage"

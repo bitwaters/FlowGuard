@@ -8,7 +8,7 @@ import AppKit
         guard freeActive, ledger.switchJournal == nil, !inspectionExpired, let book = ledger.freeBook, let profile = activeProfile,
               FreePolicy.options(profile), profile.issue(ledger.selection) == nil,
               let saved = firewall.installed, Policy.compare(profile.rules,saved),
-              !firewall.extensionUnknown,!firewall.pendingRemoval,firewall.enabled,firewall.version == "4.6.0",firewall.warnings.isEmpty,firewall.passiveAllow,
+              !firewall.extensionUnknown,!firewall.pendingRemoval,firewall.enabled,firewall.version == LuLuRelease.version,firewall.warnings.isEmpty,firewall.passiveAllow,
               Policy.compare(saved,book.installed) else { return false }
         return true
     }
@@ -86,8 +86,8 @@ import AppKit
             return saved
         }
         if let found, retry == nil { requestProfile(found); return }
-        guard let source = activeProfile, firewall.version == "4.6.0", firewall.enabled else {
-            settings(.protection); inspect(); notice = "请完成 LuLu 4.6.0 安装和网络扩展授权，再刷新配置。"; return
+        guard let source = activeProfile, firewall.version == LuLuRelease.version, firewall.enabled else {
+            settings(.protection); inspect(); notice = ""; return
         }
         do {
             if retry == nil { guard ledger.freeBook == nil, try !ProfileCheck.exists(FreePolicy.name) else { throw FreePolicy.changed } }
@@ -113,7 +113,7 @@ import AppKit
                 try setup.verifySource()
                 let plan = try FreePolicy.plan(setup)
                 let before = Firewall.inspect(nil)
-                guard before.profile == setup.source.name, before.enabled, before.version == "4.6.0" else { throw FreePolicy.changed }
+                guard before.profile == setup.source.name, before.enabled, before.version == LuLuRelease.version else { throw FreePolicy.changed }
                 return plan
             }.value
             guard editorInFront() else { throw FlowError.issue("请让 FlowGuard 保持在前台，再点「开启自由联网」。") }

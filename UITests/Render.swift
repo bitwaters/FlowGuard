@@ -48,6 +48,19 @@ import AppKit
         RunLoop.main.run(until:Date(timeIntervalSinceNow:0.35))
         screen.orderOut(nil)
         try capture(Welcome(m:m),"welcome",width:552,height:460,fit:true)
+        m.prerequisites = .absent
+        try capture(Welcome(m:m,steps:true),"installer",width:552,height:460,fit:true)
+        m.installPhase = .downloading(52)
+        try capture(Welcome(m:m,steps:true),"installer-progress",width:552,height:460,fit:true)
+        m.installPhase = nil
+        m.installIssue = "官方安装包响应异常，未安装。请稍后重试。"
+        try capture(Welcome(m:m,steps:true),"installer-retry",width:552,height:460,fit:true)
+        m.installIssue = ""
+        m.prerequisites = .available
+        try capture(Welcome(m:m,steps:true),"installer-access",width:552,height:460,fit:true)
+        m.authorized = true
+        try capture(Welcome(m:m,smart:false,steps:true),"installer-strict",width:552,height:460,fit:true)
+        m.authorized = false; m.prerequisites = .checking
         m.chooseMode(.monitor)
         m.net = "Wi-Fi"
         for (i,name) in ["Preview","Notes","Mail","Calendar","Reminders","Calculator"].enumerated() {

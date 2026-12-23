@@ -97,7 +97,7 @@ struct ProfileChange:Identifiable {
     }
     func perform() throws {
         let before = Firewall.inspect(nil)
-        guard before.version == "4.6.0", before.enabled, !before.pendingRemoval, !before.extensionUnknown, before.profile == source.name else { throw FlowError.issue("请核对 LuLu 版本、扩展与当前配置。") }
+        guard before.version == LuLuRelease.version, before.enabled, !before.pendingRemoval, !before.extensionUnknown, before.profile == source.name else { throw FlowError.issue("请核对 LuLu 版本、扩展与当前配置。") }
         for path in selection.locks {
             guard let pin = selection.pins[path], (try VerifiedExecutables.shared.read(path)?.key ?? LuLuPath.fallback(path)) == pin else {
                 throw FlowError.issue("锁定程序的身份发生变化，请先核对。")
@@ -172,7 +172,7 @@ struct ProfileChange:Identifiable {
         if ledger.pendingImport != nil { return "上次导入尚未核对，请先重新核对规则。" }
         if dirty && !offline { return "请先应用或撤销白名单修改，再切换配置。" }
         if !client.trusted() { return "切换配置需要辅助功能权限，请前往「设置 → 联网保护」授权。" }
-        if firewall.version != "4.6.0" || !firewall.enabled { return "请先启用 LuLu 4.6.0 的网络扩展。" }
+        if firewall.version != LuLuRelease.version || !firewall.enabled { return "请先启用 LuLu 4.6.0 的网络扩展。" }
         if activeProfile == nil { return "当前配置还未核实，请刷新配置。" }
         return nil
     }

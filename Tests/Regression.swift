@@ -350,6 +350,7 @@ final class Fixture {
             check(native.showReview && Policy.compare(tree,localRules,sameRevision:false),"native manual export, no firewall access")
         }
         try await syncModeChecks(root)
+        try await installationChecks(root)
         try await setupTests(root)
         try await choiceTests(root)
         try checkHealth()

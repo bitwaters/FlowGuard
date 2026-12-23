@@ -287,7 +287,7 @@ struct Firewall {
         if pendingRemoval { return "LuLu 旧扩展已停止，等待重启清理。若无法重新启用，请保存工作后重启 Mac。" }
         if extensionUnknown { return "无法读取网络扩展状态。请在系统设置中核对 LuLu，再重新检查。" }
         if version.isEmpty { return "当前仅保存草稿。请安装 LuLu 4.6.0 并完成首次设置。" }
-        if version != "4.6.0" { return "当前版本未经验证。联网管理需要 LuLu 4.6.0。" }
+        if version != LuLuRelease.version { return "当前版本未经验证。联网管理需要 LuLu 4.6.0。" }
         if !enabled { return "请完成 LuLu 向导，启用网络扩展并允许过滤网络内容。" }
         if let first = warnings.first { return first }
         if profile != ManagedProfile.name { return "点「开启保护」，根据本机建议勾选应用。确认前不会切换配置。" }

@@ -74,7 +74,7 @@ def package(folder):
             info.create_system = 3
             info.external_attr = (stat.S_IFREG | (0o755 if item == "build.sh" else 0o644)) << 16
             z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED)
-    prefix = "FlowGuard 2.8.0.app/Contents/"
+    prefix = "FlowGuard "+META["CFBundleShortVersionString"]+".app/Contents/"
     with zipfile.ZipFile(folder / (name + "-universal.zip")) as z:
         actual = [i.filename for i in z.infolist() if not i.is_dir()]
         check(sorted(actual) == sorted(prefix + p for p in BUNDLE), "Unexpected app content")

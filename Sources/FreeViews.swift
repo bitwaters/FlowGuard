@@ -102,15 +102,7 @@ struct FreeSettings:View {
                 if let p = m.activeProfile { Button("查看生效规则") { m.viewingRules = p } }
             }
         } else {
-            SettingBlock(name:"开始使用") {
-                Text("安装 LuLu 4.6.0 并启用网络扩展，再允许 FlowGuard 使用辅助功能操作 LuLu。确认前不会更改防火墙。").fixedSize(horizontal:false,vertical:true)
-                HStack {
-                    Link("获取 LuLu",destination:URL(string:"https://objective-see.org/products/lulu.html")!)
-                    Button("刷新配置") { m.refreshStatus() }
-                    Spacer()
-                    Button("开启自由联网") { m.offerFree() }.buttonStyle(PrimaryButtonStyle()).disabled(m.blocksQuit)
-                }
-            }
+            SetupCard(m:m,free:true)
         }
     }
 }

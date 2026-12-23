@@ -79,7 +79,7 @@ struct ProtectionSheet:View {
         _picker = StateObject(wrappedValue:ProtectionPicker(selection:m.ledger.selection,preview:preview))
     }
     private var ready:Bool {
-        m.firewall.version == "4.6.0" && m.firewall.enabled && !m.firewall.profile.isEmpty
+        m.firewall.version == LuLuRelease.version && m.firewall.enabled && !m.firewall.profile.isEmpty
     }
     private var disabled:Bool {
         if m.blocksQuit || !m.setupAccess { return true }
@@ -140,7 +140,7 @@ struct ProtectionSheet:View {
             }
             if !m.setupAccess {
                 VStack(alignment:.leading,spacing:6) {
-                    Text("辅助功能可控制其他应用界面。请只授权 FlowGuard 2.8.0，本应用仅用它操作 LuLu 和导入窗口。").hint()
+                    Text("辅助功能可控制其他应用界面。请只授权 FlowGuard 2.8.1，本应用仅用它操作 LuLu 和导入窗口。").hint()
                     HStack {
                         Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
                         Button("打开辅助功能设置") { m.openPermissionSettings() }

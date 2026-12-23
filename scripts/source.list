@@ -28,6 +28,8 @@ Sources/HealthViews.swift
 Sources/History.swift
 Sources/LockRefresh.swift
 Sources/LuLuImport.swift
+Sources/LuLuInstaller.swift
+Sources/LuLuOnboarding.swift
 Sources/Main.swift
 Sources/MenuCard.swift
 Sources/ModeViews.swift
@@ -61,6 +63,7 @@ Tests/DependencyTests.swift
 Tests/DiscoveryTests.swift
 Tests/FreeTests.swift
 Tests/HealthTests.swift
+Tests/InstallerTests.swift
 Tests/LayoutTests.swift
 Tests/ProcessEventTests.swift
 Tests/ProfileTests.swift
@@ -75,6 +78,7 @@ docs/UI-REFERENCE.md
 docs/diagnostics.png
 docs/download.png
 docs/icon.png
+docs/installer.png
 docs/live.png
 scripts/TestQuit.swift
 scripts/release.py

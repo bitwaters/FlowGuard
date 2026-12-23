@@ -95,7 +95,7 @@ struct SetupClient {
               try current() == source, try exists(origin) else { throw FlowError.issue("原配置已变化，请重新检查。") }
         let before = inspect(nil,false)
         guard before.profile == source, before.enabled, !before.extensionUnknown, !before.pendingRemoval,
-              before.version == "4.6.0" else { throw FlowError.issue("请先启用 LuLu 4.6.0 和网络扩展。") }
+              before.version == LuLuRelease.version else { throw FlowError.issue("请先启用 LuLu 4.6.0 和网络扩展。") }
         try identities(plan)
         let reuse = try exists(name)
         if reuse {

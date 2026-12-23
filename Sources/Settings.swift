@@ -57,7 +57,10 @@ struct Setup:View {
                                     Button("查看配置"){m.settings(.profiles)}
                                 }
                             } else {
-                                protection
+                                if m.offline && !m.freeActive {
+                                    SetupCard(m:m,free:false)
+                                    if m.readyForSetup { protection }
+                                } else { protection }
                                 if m.strictActive {
                                     SettingBlock(name:"联网助手") {
                                         DisclosureGroup("拦截提醒",isExpanded:fold("alerts")) { ReminderPage(m:m) }
@@ -358,7 +361,7 @@ struct Setup:View {
                     Button("开始诊断") { m.diagnostics = DiagnosticRequest() }.disabled(!m.canEdit || m.blocksQuit)
                 }
                 Divider()
-                row("防火墙兼容性","shield.fill",.teal,m.firewall.version == "4.6.0" && m.firewall.enabled ? "LuLu 4.6.0 · 扩展已启用" : m.firewall.title) {
+                row("防火墙兼容性","shield.fill",.teal,m.firewall.version == LuLuRelease.version && m.firewall.enabled ? "LuLu 4.6.0 · 扩展已启用" : m.firewall.title) {
                     Button("重新检查") { m.refreshStatus() }.disabled(m.reviewing || m.syncing)
                 }
                 if let elapsed = m.timing {

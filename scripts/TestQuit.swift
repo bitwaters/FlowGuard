@@ -14,7 +14,7 @@ import Foundation
     static func run() throws {
         let manager = FileManager.default
         let stage = URL(fileURLWithPath:CommandLine.arguments[0]).standardizedFileURL.deletingLastPathComponent()
-        let app = stage.appendingPathComponent("FlowGuard 2.8.0.app")
+        let app = stage.appendingPathComponent("FlowGuard 2.8.1.app")
         let executable = app.appendingPathComponent("Contents/MacOS/FlowGuardPreview")
         let id = "org.flowguard.preview220"
         guard let bundle = Bundle(url:app), bundle.bundleIdentifier == id,

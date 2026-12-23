@@ -14,7 +14,7 @@ enum LuLuTarget {
         }
         var code:SecCode?, requirement:SecRequirement?
         let attrs = [kSecGuestAttributePid as String:NSNumber(value:target.processIdentifier)]
-        let match = #"anchor apple generic and identifier "com.objective-see.lulu.app" and certificate leaf[subject.OU] = "VBG97UB4TA""#
+        let match = LuLuRelease.requirement
         guard SecCodeCopyGuestWithAttributes(nil,attrs as CFDictionary,[],&code) == 0, let code,
               SecRequirementCreateWithString(match as CFString,[],&requirement) == 0, let requirement,
               SecCodeCheckValidity(code,SecCSFlags(rawValue:1 << 29),requirement) == 0 else {
