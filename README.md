@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/bitwaters/FlowGuard/releases/latest"><img src="docs/download.png" width="238" alt="前往最新正式版下载 macOS 通用 DMG"></a><br>
-  <a href="https://github.com/bitwaters/FlowGuard/releases/latest">最新正式版与校验清单</a> · <a href="docs/GUIDE.md">中文安装教程</a> · <a href="RELEASE.md">v2.8.1 更新说明</a>
+  <a href="https://github.com/bitwaters/FlowGuard/releases/download/v2.8.1/FlowGuard-2.8.1-universal.dmg"><img src="docs/download.png" width="238" alt="下载 FlowGuard v2.8.1 通用安装包（DMG）"></a><br>
+  <strong>v2.8.1 正式版</strong> · <a href="docs/GUIDE.md">中文安装教程</a> · <a href="https://github.com/bitwaters/FlowGuard/releases/tag/v2.8.1">版本说明</a> · <a href="https://github.com/bitwaters/FlowGuard/releases/download/v2.8.1/FlowGuard-2.8.1-universal.zip">备用 ZIP</a> · <a href="https://github.com/bitwaters/FlowGuard/releases/download/v2.8.1/SHA256SUMS">校验清单</a>
 </p>
 
 > [!IMPORTANT]
@@ -29,11 +29,24 @@
 
 ## 安装 FlowGuard
 
-1. 下载通用 DMG，按[中文教程](docs/GUIDE.md)核对同一版本的 `SHA256SUMS`。升级前先备份规则，等同步完成后按 ⌘Q 退出旧版。
+1. 下载[通用 DMG](https://github.com/bitwaters/FlowGuard/releases/download/v2.8.1/FlowGuard-2.8.1-universal.dmg)，按[中文教程](docs/GUIDE.md)核对同一版本的 `SHA256SUMS`。升级前先备份规则，等同步完成后按 ⌘Q 退出旧版。
 2. 双击 DMG，把 FlowGuard 拖到 **Applications（应用程序）**。推出安装盘，从「应用程序」打开。遇到「无法验证」时按上方提示操作。
 3. **只想看流量**，选「轻量监控 → 开始监控」，无需 LuLu 或辅助功能。**想限制应用联网**，按下方步骤开启自由联网。
 
-## 一键安装 LuLu · 从 v2.8.1 开始
+<details>
+<summary>核对 v2.8.1 通用 DMG 的 SHA-256</summary>
+
+在「终端」运行以下命令。
+
+```bash
+shasum -a 256 "$HOME/Downloads/FlowGuard-2.8.1-universal.dmg"
+```
+
+结果应为 `2b2527826f8bcecdd7acb4120b5d66cd334ce2606a70dc591d0cda952e2bcf80`。若不一致，请停止安装。
+
+</details>
+
+## 一键安装 LuLu
 
 在欢迎页选 **自由联网 → 下一步**。如果已进入轻量监控，从「设置 → 通用 → 切换模式…」进入。已在配置联网保护的用户可回到「设置 → 联网保护」继续。
 
